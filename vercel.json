@@ -1,0 +1,17 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!assets/|manifest\\.json|sw-tracker\\.js|pwa-.*\\.png|favicon\\.svg|icons\\.svg).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/sw-tracker.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
+    }
+  ]
+}
