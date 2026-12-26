@@ -2,28 +2,20 @@ import React, { useState } from 'react';
 import { 
   ArrowLeft, 
   Save, 
-  Settings, 
   Building2, 
-  Database, 
-  RotateCcw, 
   CheckCircle, 
-  AlertTriangle,
-  FileText,
   ShieldCheck,
-  Server,
-  Image as ImageIcon,
   Users,
   Download,
   Archive
 } from 'lucide-react';
-import { isSupabaseConfigured } from '../lib/supabaseClient';
 import { 
   cleanGSTIN, isValidGSTIN, extractPanFromGSTIN, 
   cleanPAN, isValidPAN 
 } from '../utils/validation';
 import logoImg from '../assets/logo.png';
 
-export function SettingsView({ onBack, settings, onSaveSettings, onResetDemoData, currentUser, onNavigateToUsers }) {
+export function SettingsView({ onBack, settings, onSaveSettings, currentUser, onNavigateToUsers }) {
   const [formData, setFormData] = useState({ ...settings });
   const [successMsg, setSuccessMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -59,14 +51,6 @@ export function SettingsView({ onBack, settings, onSaveSettings, onResetDemoData
       console.error(err);
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleResetData = () => {
-    if (confirm('Reset application data to original Ashirvad reference freight chart & invoice? This will restore initial loads.')) {
-      onResetDemoData();
-      alert('Application sample data refreshed successfully.');
-      window.location.reload();
     }
   };
 
@@ -292,39 +276,6 @@ export function SettingsView({ onBack, settings, onSaveSettings, onResetDemoData
                 className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold"
               />
             </div>
-          </div>
-        </div>
-
-        {/* Database & Backend Status */}
-        <div className="bg-white rounded-2xl p-6 shadow-soft border border-slate-200/80 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-            <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm">
-              <Database className="w-4 h-4 text-indigo-600" />
-              <span>Database & Storage Architecture</span>
-            </div>
-            <span className={`text-xs font-bold px-3 py-1 rounded-full border ${isSupabaseConfigured ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-blue-50 text-blue-700 border-blue-200'}`}>
-              {isSupabaseConfigured ? 'Connected to Supabase PostgreSQL' : 'Instant Offline Storage (Active)'}
-            </span>
-          </div>
-
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-2 leading-relaxed">
-            <p>
-              <strong>Dual Mode Support:</strong> The system automatically supports both live Supabase PostgreSQL backend storage and zero-setup local persistent browser storage.
-            </p>
-            <p>
-              To link your own Supabase project, provide <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800">VITE_SUPABASE_URL</code> and <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800">VITE_SUPABASE_ANON_KEY</code> in the project <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800">.env</code> file, and run the SQL migration script located at <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800">supabase/schema.sql</code>.
-            </p>
-          </div>
-
-          <div className="pt-2 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={handleResetData}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Restore Ashirvad Reference Data</span>
-            </button>
           </div>
         </div>
 
