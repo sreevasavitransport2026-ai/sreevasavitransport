@@ -17,6 +17,7 @@ import { CompanySelectionModal } from './components/CompanySelectionModal';
 import { UserLogsView } from './components/UserLogsView';
 import { DriverTrackingView } from './components/DriverTrackingView';
 import { DriverTrackPage } from './components/DriverTrackPage';
+import { CustomerTrackPage } from './components/CustomerTrackPage';
 import { LocalTripsView } from './components/LocalTripsView';
 import { NotificationsView } from './components/NotificationsView';
 import { AdminNotificationPopup } from './components/AdminNotificationPopup';
@@ -66,6 +67,14 @@ const scrollPageToTop = () => {
 };
 
 export function App() {
+  // Public standalone route for shared Customer Read-Only Tracking links (?customer-track=TOKEN)
+  const customerTrackToken = typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('customer-track')
+    : null;
+  if (customerTrackToken) {
+    return <CustomerTrackPage token={customerTrackToken} />;
+  }
+
   // Public standalone route for shared Driver Live Tracking links (?track=TOKEN)
   const trackToken = typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('track')

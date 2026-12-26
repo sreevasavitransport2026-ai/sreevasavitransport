@@ -12,7 +12,9 @@ import {
   ShieldCheck,
   Server,
   Image as ImageIcon,
-  Users
+  Users,
+  Download,
+  Archive
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 import { 
@@ -351,6 +353,57 @@ export function SettingsView({ onBack, settings, onSaveSettings, onResetDemoData
             </button>
           </div>
         )}
+
+        {/* Historical Financial Year Backups (FY 2025-26 & FY 2024-25) */}
+        <div className="bg-white rounded-2xl p-6 shadow-soft border border-slate-200/80 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div className="space-y-0.5">
+              <div className="flex items-center space-x-2 text-brand-navy font-bold text-sm">
+                <Archive className="w-4 h-4 text-brand-gold-dark" />
+                <span>Historical Financial Year Backups (Excel)</span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Current FY 2026–2027 is stored live in Supabase. Older financial years are archived here for one-click Excel download.
+              </p>
+            </div>
+            <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 self-start sm:self-auto">
+              Archive Files
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              { fy: 'FY 2025–2026', label: 'Trips (Full Load)', rows: '~4,768 rows', file: 'SVT_Trips_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'Trips (Full Load)', rows: '~1,174 rows', file: 'SVT_Trips_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'Sales Invoices', rows: '~643 bills', file: 'SVT_Sales_Invoices_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'Sales Invoices', rows: '~3 bills', file: 'SVT_Sales_Invoices_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'LR Payable Report', rows: '~7,976 rows', file: 'SVT_LR_Payable_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'LR Payable Report', rows: '~2,316 rows', file: 'SVT_LR_Payable_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'Account Ledger', rows: '~864 accounts', file: 'SVT_Account_Ledger_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'Account Ledger', rows: '~388 accounts', file: 'SVT_Account_Ledger_FY_2024-25.xlsx' },
+            ].map((item) => (
+              <div
+                key={item.file}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {item.fy} — {item.label}
+                  </p>
+                  <p className="text-[11px] text-slate-500">{item.rows} · Excel (.xlsx)</p>
+                </div>
+                <a
+                  href={`/backups/${item.file}`}
+                  download={item.file}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-brand-navy hover:bg-brand-navy-light text-white text-xs font-bold transition shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-brand-gold" />
+                  <span>Download</span>
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
 
         {/* Save Settings Button */}
         <div className="flex justify-end">

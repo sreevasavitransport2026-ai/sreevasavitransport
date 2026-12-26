@@ -20,7 +20,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import logoImg from '../assets/logo.png';
-import { localModulesDb, buildTrackingUrl } from '../services/localModulesDb';
+import { localModulesDb, buildTrackingUrl, buildCustomerTrackingUrl } from '../services/localModulesDb';
 import { exportToCSV } from '../utils/excelExport';
 
 const STATUS_BADGE = {
@@ -579,6 +579,56 @@ export function DriverTrackingView({ onBack, trips = [], localTrips = [], compan
                     <Crosshair className="w-3.5 h-3.5" />
                     <span>Test Ping</span>
                   </button>
+                </div>
+
+                {/* Customer Read-Only Tracking Link Strip */}
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">
+                    Customer Link:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const cUrl = buildCustomerTrackingUrl(lnk.token);
+                      try {
+                        await navigator.clipboard.writeText(cUrl);
+                      } catch {
+                        const ta = document.createElement('textarea');
+                        ta.value = cUrl;
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                      }
+                      setCopiedToken(`cust_${lnk.token}`);
+                      setTimeout(() => setCopiedToken(null), 2000);
+                    }}
+                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-brand-navy border border-teal-200 text-[11px] font-bold transition cursor-pointer"
+                  >
+                    {copiedToken === `cust_${lnk.token}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedToken === `cust_${lnk.token}` ? 'Copied!' : 'Copy Customer Link'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cUrl = buildCustomerTrackingUrl(lnk.token);
+                      const msg = `Sree Vasavi Transport — Live Shipment Tracking\nVehicle: ${lnk.vehicle_number}\nRoute: ${lnk.from_location} → ${lnk.to_location}\nLR No: ${lnk.lr_number || lnk.load_id}\n\nTrack your shipment live:\n${cUrl}`;
+                      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+                    }}
+                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold transition cursor-pointer"
+                  >
+                    <Share2 className="w-3 h-3" />
+                    <span>WhatsApp Customer</span>
+                  </button>
+                  <a
+                    href={buildCustomerTrackingUrl(lnk.token)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-brand-navy text-slate-700 text-[11px] font-bold transition"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Customer View</span>
+                  </a>
                 </div>
               </div>
             );

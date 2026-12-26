@@ -42,6 +42,11 @@ export const buildTrackingUrl = (token) => {
   return `${window.location.origin}${window.location.pathname}?track=${encodeURIComponent(token)}`;
 };
 
+export const buildCustomerTrackingUrl = (token) => {
+  if (typeof window === 'undefined') return `/?customer-track=${encodeURIComponent(token)}`;
+  return `${window.location.origin}${window.location.pathname}?customer-track=${encodeURIComponent(token)}`;
+};
+
 export const parseDeviceSummary = (ua = '') => {
   if (!ua) return 'Unknown Browser';
   let os = 'Desktop';

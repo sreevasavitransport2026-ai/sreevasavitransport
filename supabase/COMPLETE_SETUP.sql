@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS trips (
   rate numeric(10,2),
   has_loading_unloading text DEFAULT 'no',
   loading_unloading_amount numeric(10,2) DEFAULT 0,
+  loading_unloading_company_amount numeric(10,2) DEFAULT 0,
+  loading_unloading_lorry_amount numeric(10,2) DEFAULT 0,
   other_charges jsonb DEFAULT '[]'::jsonb,
   custom_fields jsonb DEFAULT '[]'::jsonb,
   freight_amount numeric(12,2) NOT NULL DEFAULT 0,

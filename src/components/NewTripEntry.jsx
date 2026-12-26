@@ -63,7 +63,9 @@ export function NewTripEntry({
     vehicle_rate: '',
     has_loading_unloading: 'no', // 'no' | 'yes'
     loading_unloading_amount: '',
-    other_charges: [], // array of { id, name, type: 'add' | 'subtract', amount: '' }
+    loading_unloading_company_amount: '',
+    loading_unloading_lorry_amount: '',
+    other_charges: [], // array of { id, name, type: 'add' | 'subtract', amount: '' } — adjusts Profit directly
     freight_amount: '',
     vehicle_freight: '',
     base_vehicle_freight: '',
@@ -90,17 +92,12 @@ export function NewTripEntry({
 
   const currentUnit = getUnitLabel();
 
-  // Live Profit calculation
+  // Live Profit calculation (Client Freight - Lorry Hire + Company L&U - Lorry L&U + Profit Additions - Profit Subtractions)
   const freightAmt = parseFloat(formData.freight_amount) || 0;
   const vehicleAmt = parseFloat(formData.vehicle_freight) || 0;
-  const liveProfit = calculateProfit(freightAmt, vehicleAmt);
-  const marginPercent = freightAmt > 0 ? ((liveProfit / freightAmt) * 100).toFixed(1) : 0;
-
-  // Breakdown & Calculation Numbers
-  const chargedNum = parseFloat(formData.charged_weight) || 0;
-  const rateNum = parseFloat(formData.rate) || 0;
-  const baseFreightNum = chargedNum > 0 && rateNum > 0 ? Math.round(chargedNum * rateNum * 100) / 100 : 0;
-  const loadingDeductionNum = formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_amount) || 0) : 0;
+  const companyLuNum = formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_company_amount) || 0) : 0;
+  const lorryLuNum = formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_lorry_amount) || 0) : 0;
+  const loadingDeductionNum = companyLuNum + lorryLuNum;
 
   let othersAddTotal = 0;
   let othersSubTotal = 0;
@@ -112,19 +109,26 @@ export function NewTripEntry({
     });
   }
 
+  const baseMarginProfit = calculateProfit(freightAmt, vehicleAmt);
+  const liveProfit = Math.round((baseMarginProfit + companyLuNum - lorryLuNum + othersAddTotal - othersSubTotal) * 100) / 100;
+  const marginPercent = freightAmt > 0 ? ((liveProfit / freightAmt) * 100).toFixed(1) : 0;
+
+  // Breakdown & Calculation Numbers
+  const chargedNum = parseFloat(formData.charged_weight) || 0;
+  const rateNum = parseFloat(formData.rate) || 0;
+  const baseFreightNum = chargedNum > 0 && rateNum > 0 ? Math.round(chargedNum * rateNum * 100) / 100 : 0;
+
   // Client Freight: Purely base client freight (Charged Weight × Client Rate)
   const expectedFreight = baseFreightNum > 0 ? baseFreightNum : null;
   const isAutoComputedFreight = expectedFreight !== null && Math.abs(freightAmt - expectedFreight) < 0.01;
 
-  // Lorry Vehicle Freight: Base Lorry + Loading/Unloading + Other Additions - Other Deductions
+  // Lorry Vehicle Freight: Base Lorry only (L&U split & Profit adjustments apply directly to Profit)
   const lorryRateNum = parseFloat(formData.vehicle_rate) || 0;
   const baseLorryNum = (chargedNum > 0 && lorryRateNum > 0)
     ? Math.round(chargedNum * lorryRateNum * 100) / 100
-    : (parseFloat(formData.base_vehicle_freight) || (parseFloat(formData.vehicle_freight) ? Math.max(0, (parseFloat(formData.vehicle_freight) || 0) - othersAddTotal + othersSubTotal - loadingDeductionNum) : 0));
+    : (parseFloat(formData.base_vehicle_freight) || parseFloat(formData.vehicle_freight) || 0);
 
-  const expectedVehicleFreight = (baseLorryNum > 0 || othersAddTotal > 0 || othersSubTotal > 0 || loadingDeductionNum > 0)
-    ? Math.max(0, Math.round((baseLorryNum + loadingDeductionNum + othersAddTotal - othersSubTotal) * 100) / 100)
-    : null;
+  const expectedVehicleFreight = baseLorryNum > 0 ? Math.max(0, Math.round(baseLorryNum * 100) / 100) : null;
   const isAutoComputedVehicleFreight = expectedVehicleFreight !== null && Math.abs(vehicleAmt - expectedVehicleFreight) < 0.01;
 
   // Central Calculation updater helper
@@ -148,6 +152,7 @@ export function NewTripEntry({
     if (!isNaN(charged) && !isNaN(lorryRate) && charged > 0 && lorryRate > 0) {
       baseLorry = Math.round(charged * lorryRate * 100) / 100;
       updated.base_vehicle_freight = baseLorry.toString();
+      updated.vehicle_freight = Math.max(0, baseLorry).toString();
     } else if (updated.base_vehicle_freight !== undefined && updated.base_vehicle_freight !== '') {
       baseLorry = parseFloat(updated.base_vehicle_freight) || 0;
     } else if (updated.vehicle_freight !== undefined && updated.vehicle_freight !== '') {
@@ -155,21 +160,13 @@ export function NewTripEntry({
       updated.base_vehicle_freight = baseLorry.toString();
     }
 
-    // 3. Other charges & Loading/Unloading apply to Vehicle Freight (Lorry Paid)
-    let lorryNet = baseLorry;
+    // 3. Keep total L&U synced for backward compatibility
     if (updated.has_loading_unloading === 'yes') {
-      lorryNet += (parseFloat(updated.loading_unloading_amount) || 0);
-    }
-    if (Array.isArray(updated.other_charges)) {
-      updated.other_charges.forEach(item => {
-        const amt = parseFloat(item.amount) || 0;
-        if (item.type === 'add') lorryNet += amt;
-        else if (item.type === 'subtract') lorryNet -= amt;
-      });
-    }
-
-    if (baseLorry > 0 || (Array.isArray(updated.other_charges) && updated.other_charges.length > 0) || updated.has_loading_unloading === 'yes') {
-      updated.vehicle_freight = Math.max(0, Math.round(lorryNet * 100) / 100).toString();
+      const cAmt = parseFloat(updated.loading_unloading_company_amount) || 0;
+      const lAmt = parseFloat(updated.loading_unloading_lorry_amount) || 0;
+      updated.loading_unloading_amount = (cAmt + lAmt).toString();
+    } else {
+      updated.loading_unloading_amount = '0';
     }
 
     return updated;
@@ -362,6 +359,8 @@ export function NewTripEntry({
       vehicle_rate: '',
       has_loading_unloading: 'no',
       loading_unloading_amount: '',
+      loading_unloading_company_amount: '',
+      loading_unloading_lorry_amount: '',
       other_charges: [],
       freight_amount: '',
       vehicle_freight: '',
@@ -407,7 +406,9 @@ export function NewTripEntry({
         invoice_number: formData.invoice_number || formData.invoice_no_ref || '',
         invoice_value: formData.invoice_value ? parseFloat(formData.invoice_value) : 0,
         has_loading_unloading: formData.has_loading_unloading || 'no',
-        loading_unloading_amount: formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_amount) || 0) : 0,
+        loading_unloading_company_amount: formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_company_amount) || 0) : 0,
+        loading_unloading_lorry_amount: formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_lorry_amount) || 0) : 0,
+        loading_unloading_amount: formData.has_loading_unloading === 'yes' ? ((parseFloat(formData.loading_unloading_company_amount) || 0) + (parseFloat(formData.loading_unloading_lorry_amount) || 0)) : 0,
         other_charges: (formData.other_charges || []).filter(item => item.amount && parseFloat(item.amount) > 0),
       };
 
@@ -905,26 +906,26 @@ export function NewTripEntry({
                 </div>
               )}
 
-              {/* --- Loading & Unloading Charges Section --- */}
+              {/* --- Loading & Unloading Charges Section (Split: Company Profit vs Lorry Share) --- */}
               <div className="pt-4 border-t border-slate-100">
                 <div className="bg-slate-50/90 rounded-xl p-4 border border-slate-200 space-y-3 shadow-2xs">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                        Loading & Unloading Option (Vehicle Extra Charge)
+                        Loading & Unloading Option (Split: Company vs Lorry)
                       </h4>
                       <p className="text-[11px] text-slate-500 font-normal">
-                        Select whether loading & unloading charges apply. If yes, enter the amount to be added to Vehicle Freight.
+                        Double-entry split: enter separately how much goes to Company Profit (+) and how much goes to Lorry Profit/Hire (&minus;).
                       </p>
                     </div>
                     {formData.has_loading_unloading === 'yes' && (
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md shrink-0">
-                        + Added to Vehicle Freight
+                      <span className="text-[10px] font-bold text-brand-navy bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md shrink-0">
+                        Total Split: ₹{(companyLuNum + lorryLuNum).toLocaleString('en-IN')}
                       </span>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start pt-1">
                     {/* Yes/No Dropdown */}
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -939,62 +940,82 @@ export function NewTripEntry({
                             : 'bg-white text-slate-800 border-slate-300 hover:border-slate-400'
                         }`}
                       >
-                        <option value="no" className="bg-white text-slate-900 font-normal">No — None / Not Applicable</option>
-                        <option value="yes" className="bg-white text-slate-900 font-bold">Yes — Add to Vehicle Freight (+)</option>
+                        <option value="no" className="bg-white text-slate-900 font-normal">No — Not Applicable</option>
+                        <option value="yes" className="bg-white text-slate-900 font-bold">Yes — Split Between Company &amp; Lorry</option>
                       </select>
-                      <p className="text-[11px] text-slate-500 mt-1">
-                        {formData.has_loading_unloading === 'yes' ? 'Enter the charge amount in the field to the right.' : 'No loading/unloading charges will be added.'}
-                      </p>
                     </div>
 
-                    {/* Amount Input (Visible only when Yes is selected) */}
-                    {formData.has_loading_unloading === 'yes' ? (
-                      <div className="animate-fade-in">
-                        <label className="block text-xs font-bold text-rose-900 mb-1.5">
-                          Loading & Unloading Amount (₹)
-                        </label>
-                        <div className="relative">
-                          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-rose-500 font-bold text-sm">&minus; ₹</span>
-                          <input
-                            type="number"
-                            step="any"
-                            placeholder="e.g. 500"
-                            value={formData.loading_unloading_amount}
-                            onChange={(e) => handleLoadingUnloadingAmount(e.target.value)}
-                            className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-rose-300 focus:border-rose-500 rounded-xl text-sm font-bold text-rose-950 focus:outline-none focus:ring-2 focus:ring-rose-400 transition shadow-xs"
-                          />
+                    {formData.has_loading_unloading === 'yes' && (
+                      <>
+                        {/* Company Share (adds to Company Profit) */}
+                        <div className="animate-fade-in">
+                          <label className="block text-xs font-bold text-emerald-900 mb-1.5">
+                            Company Share — Profit (+) (₹)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-emerald-600 font-bold text-xs">+ ₹</span>
+                            <input
+                              type="number"
+                              step="any"
+                              placeholder="e.g. 300"
+                              value={formData.loading_unloading_company_amount}
+                              onChange={(e) =>
+                                setFormData(prev => updateCalculation({ ...prev, loading_unloading_company_amount: e.target.value }))
+                              }
+                              className="w-full pl-9 pr-3 py-2.5 bg-white border border-emerald-300 focus:border-emerald-500 rounded-xl text-sm font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-400 transition shadow-xs"
+                            />
+                          </div>
+                          <p className="text-[10px] text-emerald-700 font-medium mt-1">
+                            Added to Company Profit (saved separately)
+                          </p>
                         </div>
-                        <p className="text-[11px] text-amber-800 font-medium mt-1">
-                          + ₹{parseFloat(formData.loading_unloading_amount || 0).toLocaleString('en-IN')} will be added to vehicle freight (reducing net profit).
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="hidden sm:flex items-center h-full pt-5 text-xs text-slate-400 italic">
-                        Select "Yes" to enter a loading/unloading deduction amount.
-                      </div>
+
+                        {/* Lorry Share (deducted from Profit / goes to Lorry) */}
+                        <div className="animate-fade-in">
+                          <label className="block text-xs font-bold text-rose-900 mb-1.5">
+                            Lorry Share — Lorry Profit (&minus;) (₹)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-rose-500 font-bold text-xs">&minus; ₹</span>
+                            <input
+                              type="number"
+                              step="any"
+                              placeholder="e.g. 200"
+                              value={formData.loading_unloading_lorry_amount}
+                              onChange={(e) =>
+                                setFormData(prev => updateCalculation({ ...prev, loading_unloading_lorry_amount: e.target.value }))
+                              }
+                              className="w-full pl-9 pr-3 py-2.5 bg-white border border-rose-300 focus:border-rose-500 rounded-xl text-sm font-bold text-rose-950 focus:outline-none focus:ring-2 focus:ring-rose-400 transition shadow-xs"
+                            />
+                          </div>
+                          <p className="text-[10px] text-rose-700 font-medium mt-1">
+                            Allocated to Lorry side (saved separately)
+                          </p>
+                        </div>
+                      </>
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* --- Others / Manual Additional Charges & Deductions Section --- */}
+              {/* --- Others / Simple Profit Additions & Subtractions Section --- */}
               <div className="pt-2 border-t border-slate-100 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                      Other Charges & Adjustments (Vehicle Freight Adjustments)
+                      Profit Adjustments (Add / Subtract to Profit)
                     </h4>
                     <p className="text-[11px] text-slate-500 font-normal">
-                      Add extra items (e.g. Toll, Detention, Halting, Weighbridge, Advance) to add (+) or subtract (&minus;) on Vehicle Freight (Lorry Paid).
+                      Simply add (+) to profit or subtract (&minus;) from profit (e.g. Commission, Halting, Toll, Mamool, Discount).
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleAddOtherCharge}
-                    className="inline-flex items-center space-x-1.5 text-xs font-bold text-brand-navy bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-1.5 rounded-xl transition shadow-xs self-start sm:self-auto"
+                    className="inline-flex items-center space-x-1.5 text-xs font-bold text-brand-navy bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-1.5 rounded-xl transition shadow-xs self-start sm:self-auto cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5 text-brand-navy" />
-                    <span>+ Add Other Adjustment</span>
+                    <span>+ Add Profit Adjustment</span>
                   </button>
                 </div>
 
@@ -1005,11 +1026,11 @@ export function NewTripEntry({
                         {/* Item Description */}
                         <div className="flex-1">
                           <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wide mb-1">
-                            Item / Adjustment Description #{idx + 1}
+                            Adjustment Reason #{idx + 1}
                           </label>
                           <input
                             type="text"
-                            placeholder="e.g. Toll Pass, Halting, Detention, Weighbridge"
+                            placeholder="e.g. Commission, Halting, Toll, Mamool"
                             value={item.name}
                             onChange={(e) => handleUpdateOtherCharge(item.id, 'name', e.target.value)}
                             className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-navy"
@@ -1019,7 +1040,7 @@ export function NewTripEntry({
                         {/* Action: Add (+) or Subtract (-) */}
                         <div className="w-full md:w-52">
                           <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wide mb-1">
-                            Calculation Action
+                            Effect on Profit
                           </label>
                           <select
                             value={item.type}
@@ -1030,8 +1051,8 @@ export function NewTripEntry({
                                 : 'bg-rose-50 text-rose-800 border-rose-300'
                             }`}
                           >
-                            <option value="add" className="bg-white text-emerald-800 font-bold">+ Add to Vehicle Freight (+)</option>
-                            <option value="subtract" className="bg-white text-rose-800 font-bold">&minus; Subtract from Vehicle Freight (&minus;)</option>
+                            <option value="add" className="bg-white text-emerald-800 font-bold">+ Add to Profit (+)</option>
+                            <option value="subtract" className="bg-white text-rose-800 font-bold">&minus; Subtract from Profit (&minus;)</option>
                           </select>
                         </div>
 
@@ -1061,7 +1082,7 @@ export function NewTripEntry({
                             type="button"
                             title="Remove this adjustment"
                             onClick={() => handleRemoveOtherCharge(item.id)}
-                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1072,7 +1093,7 @@ export function NewTripEntry({
                 ) : (
                   <div className="p-3 bg-slate-50/60 border border-dashed border-slate-200 rounded-xl text-center">
                     <p className="text-xs text-slate-500">
-                      No custom adjustments added. Click <strong className="text-brand-navy">+ Add Other Adjustment</strong> if you have additional charges or deductions.
+                      No profit adjustments added. Click <strong className="text-brand-navy">+ Add Profit Adjustment</strong> to add or subtract from profit.
                     </p>
                   </div>
                 )}
