@@ -1570,6 +1570,24 @@ if (typeof window !== 'undefined') {
   ensureSeedData();
 }
 
+// Paginated Supabase fetcher — removes PostgREST's default 1,000-row cap
+async function fetchAllRows(table, selectQuery = '*', orderCol = 'created_at', ascending = false) {
+  const PAGE_SIZE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
+    let q = supabase.from(table).select(selectQuery).range(from, from + PAGE_SIZE - 1);
+    if (orderCol) q = q.order(orderCol, { ascending });
+    const { data, error } = await q;
+    if (error) return { data: all.length > 0 ? all : null, error };
+    if (!Array.isArray(data) || data.length === 0) break;
+    all = all.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return { data: all, error: null };
+}
+
 export const db = {
   isConfigured: isSupabaseConfigured,
 
@@ -1577,7 +1595,7 @@ export const db = {
   async getClients() {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase.from('clients').select('*').order('created_at', { ascending: false });
+        const { data, error } = await fetchAllRows('clients', '*', 'created_at', false);
         if (!error && Array.isArray(data)) {
           const clients = data.map(c => ({
             ...c,
@@ -1671,7 +1689,7 @@ export const db = {
   async getVehicles() {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase.from('vehicles').select('*').order('created_at', { ascending: false });
+        const { data, error } = await fetchAllRows('vehicles', '*', 'created_at', false);
         if (!error && Array.isArray(data)) {
           const vehicles = data.map(v => ({
             ...v,
@@ -1762,7 +1780,7 @@ export const db = {
   async getTrips() {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase.from('trips').select('*, vehicles(*), clients(*)').order('loading_date', { ascending: false });
+        const { data, error } = await fetchAllRows('trips', '*, vehicles(*), clients(*)', 'loading_date', false);
         if (!error && Array.isArray(data)) {
           const localStored = getLocalItem(STORAGE_KEYS.TRIPS, []) || [];
           const mappedTrips = data.map(t => {
@@ -2066,7 +2084,7 @@ export const db = {
   async getInvoices() {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase.from('invoices').select('*, clients(*)').order('created_at', { ascending: false });
+        const { data, error } = await fetchAllRows('invoices', '*, clients(*)', 'created_at', false);
         if (!error && Array.isArray(data)) {
           const allTrips = getLocalItem(STORAGE_KEYS.TRIPS, []);
           const invoices = data.map(inv => ({
@@ -2530,10 +2548,7 @@ export const db = {
   async getPayments() {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase
-          .from('payments')
-          .select('*')
-          .order('created_at', { ascending: false });
+        const { data, error } = await fetchAllRows('payments', '*', 'created_at', false);
         if (!error && Array.isArray(data)) {
           const payments = data.map(p => ({
             ...p,
