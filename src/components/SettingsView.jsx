@@ -324,14 +324,21 @@ export function SettingsView({ onBack, settings, onSaveSettings, currentUser, on
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {[
-              { fy: 'FY 2025–2026', label: 'Trips (Full Load)', rows: '~4,768 rows', file: 'SVT_Trips_FY_2025-26.xlsx' },
-              { fy: 'FY 2024–2025', label: 'Trips (Full Load)', rows: '~1,174 rows', file: 'SVT_Trips_FY_2024-25.xlsx' },
-              { fy: 'FY 2025–2026', label: 'Sales Invoices', rows: '~643 bills', file: 'SVT_Sales_Invoices_FY_2025-26.xlsx' },
-              { fy: 'FY 2024–2025', label: 'Sales Invoices', rows: '~3 bills', file: 'SVT_Sales_Invoices_FY_2024-25.xlsx' },
-              { fy: 'FY 2025–2026', label: 'LR Payable Report', rows: '~7,976 rows', file: 'SVT_LR_Payable_FY_2025-26.xlsx' },
-              { fy: 'FY 2024–2025', label: 'LR Payable Report', rows: '~2,316 rows', file: 'SVT_LR_Payable_FY_2024-25.xlsx' },
-              { fy: 'FY 2025–2026', label: 'Account Ledger', rows: '~864 accounts', file: 'SVT_Account_Ledger_FY_2025-26.xlsx' },
-              { fy: 'FY 2024–2025', label: 'Account Ledger', rows: '~388 accounts', file: 'SVT_Account_Ledger_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVT Trips (Full Load)', rows: '~4,768 rows', file: 'SVT_Trips_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'SVT Trips (Full Load)', rows: '~1,174 rows', file: 'SVT_Trips_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVT Sales Invoices', rows: '~643 bills', file: 'SVT_Sales_Invoices_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'SVT Sales Invoices', rows: '~3 bills', file: 'SVT_Sales_Invoices_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVT LR Payable Report', rows: '~7,976 rows', file: 'SVT_LR_Payable_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'SVT LR Payable Report', rows: '~2,316 rows', file: 'SVT_LR_Payable_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVT Account Ledger', rows: '~864 accounts', file: 'SVT_Account_Ledger_FY_2025-26.xlsx' },
+              { fy: 'FY 2024–2025', label: 'SVT Account Ledger', rows: '~388 accounts', file: 'SVT_Account_Ledger_FY_2024-25.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL Trips (Full Load)', rows: '~1,264 rows', file: 'SVL_Trips_FY_2025-26.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL Sales Invoices', rows: '~170 bills', file: 'SVL_Sales_Invoices_FY_2025-26.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL LR Payable Report', rows: 'FY 25–26', file: 'SVL_LR_Payable_FY_2025-26.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL Account Ledger', rows: '~864 accounts', file: 'SVL_Account_Ledger_FY_2025-26.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL Bank Receipts', rows: '~161 rows', file: 'SVL_Bank_Receipts_FY_2025-26.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL Bank Payments', rows: '~465 rows', file: 'SVL_Bank_Payments_FY_2025-26.xlsx' },
+              { fy: 'FY 2025–2026', label: 'SVL Cash Payments', rows: 'FY 25–26', file: 'SVL_Cash_Payments_FY_2025-26.xlsx' },
             ].map((item) => (
               <div
                 key={item.file}
