@@ -20,6 +20,7 @@ import { DriverTrackPage } from './components/DriverTrackPage';
 import { CustomerTrackPage } from './components/CustomerTrackPage';
 import { LocalTripsView } from './components/LocalTripsView';
 import { NotificationsView } from './components/NotificationsView';
+import { BillsView } from './components/BillsView';
 import { AdminNotificationPopup } from './components/AdminNotificationPopup';
 import { Navbar } from './components/Navbar';
 import { localModulesDb } from './services/localModulesDb';
@@ -34,6 +35,7 @@ const VALID_VIEWS = [
   'driver-tracking',
   'local-trips',
   'invoices',
+  'bills',
   'clients',
   'vehicles',
   'reports',
@@ -167,8 +169,11 @@ function MainApp() {
   const [trackingLinks, setTrackingLinks] = useState(() => localModulesDb.getTrackingLinks());
   const [isLoading, setIsLoading] = useState(true);
 
-  // Active Company Profile (Sree Vasavi Transport or Sree Vasavi Logistics)
+  // Active Company Profile merged with live saved Supabase companySettings
   const activeCompany = db.getCompanyEntity(activeCompanyGstin);
+  const effectiveSettings = companySettings
+    ? { ...activeCompany, ...companySettings, gstin: companySettings.gstin || activeCompany.gstin }
+    : activeCompany;
 
   // Load all data on mount
   const loadAllData = async () => {
@@ -283,7 +288,7 @@ function MainApp() {
       alert('Access restricted to Administrators.');
       return;
     }
-    const alwaysAllowNew = viewId === 'driver-tracking' || viewId === 'local-trips';
+    const alwaysAllowNew = viewId === 'driver-tracking' || viewId === 'local-trips' || viewId === 'bills';
     if (!isUserAdmin && !alwaysAllowNew && currentUser?.assigned_modules && !currentUser.assigned_modules.includes(viewId)) {
       alert('You do not have access permissions for this module. Please contact your administrator.');
       return;
@@ -571,7 +576,7 @@ function MainApp() {
       <Navbar
         currentView={currentView}
         onNavigate={handleNavigate}
-        companySettings={activeCompany}
+        companySettings={effectiveSettings}
         currentUser={currentUser}
         onLogout={handleLogout}
         onSwitchCompany={canUserSwitchCompany ? handleToggleCompanyDirect : undefined}
@@ -585,7 +590,7 @@ function MainApp() {
           <Dashboard
             onNavigate={handleNavigate}
             metrics={dashboardMetrics}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             currentUser={currentUser}
             onLogout={handleLogout}
             onSwitchCompany={canUserSwitchCompany ? handleToggleCompanyDirect : undefined}
@@ -603,7 +608,7 @@ function MainApp() {
             onSaveTrip={handleSaveTrip}
             onQuickAddVehicle={handleSaveVehicle}
             onQuickAddClient={handleSaveClient}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
           />
         )}
 
@@ -613,7 +618,7 @@ function MainApp() {
             clients={accessibleClients}
             vehicles={accessibleVehicles}
             invoices={accessibleInvoices}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             onDirectInvoiceGenerated={handleDirectInvoiceGenerated}
             onNavigateToPayments={handleNavigateToPayments}
             onNavigateToStatusBoard={() => setCurrentView('status-board')}
@@ -645,7 +650,7 @@ function MainApp() {
             }}
             trips={accessibleTrips}
             localTrips={localTrips}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
           />
         )}
 
@@ -658,7 +663,7 @@ function MainApp() {
             }}
             clients={accessibleClients}
             vehicles={accessibleVehicles}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             onNavigateToTracking={() => setCurrentView('driver-tracking')}
           />
         )}
@@ -670,9 +675,22 @@ function MainApp() {
             trips={accessibleTrips}
             invoices={accessibleInvoices}
             vehicles={accessibleVehicles}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             currentUser={currentUser}
             onGenerateInvoice={handleGenerateInvoice}
+            onDeleteInvoice={handleDeleteInvoice}
+          />
+        )}
+
+        {currentView === 'bills' && (
+          <BillsView
+            onBack={() => setCurrentView('dashboard')}
+            invoices={accessibleInvoices}
+            clients={accessibleClients}
+            trips={accessibleTrips}
+            vehicles={accessibleVehicles}
+            companySettings={effectiveSettings}
+            currentUser={currentUser}
             onDeleteInvoice={handleDeleteInvoice}
           />
         )}
@@ -682,7 +700,7 @@ function MainApp() {
             onBack={() => setCurrentView('dashboard')}
             clients={accessibleClients}
             trips={accessibleTrips}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             onSaveClient={handleSaveClient}
             onDeleteClient={handleDeleteClient}
           />
@@ -693,7 +711,7 @@ function MainApp() {
             onBack={() => setCurrentView('dashboard')}
             vehicles={accessibleVehicles}
             trips={accessibleTrips}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             onSaveVehicle={handleSaveVehicle}
             onDeleteVehicle={handleDeleteVehicle}
           />
@@ -706,7 +724,8 @@ function MainApp() {
             clients={accessibleClients}
             vehicles={accessibleVehicles}
             invoices={accessibleInvoices}
-            companySettings={activeCompany}
+            payments={payments}
+            companySettings={effectiveSettings}
             onNavigateToPayments={handleNavigateToPayments}
           />
         )}
@@ -718,7 +737,7 @@ function MainApp() {
             clients={accessibleClients}
             invoices={accessibleInvoices}
             payments={payments}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             onSavePayment={handleSavePayment}
             onDeletePayment={handleDeletePayment}
             initialSelectedTripId={selectedPaymentTripId}
@@ -728,7 +747,7 @@ function MainApp() {
         {currentView === 'settings' && (
           <SettingsView
             onBack={() => setCurrentView('dashboard')}
-            settings={activeCompany}
+            settings={effectiveSettings}
             onSaveSettings={handleSaveSettings}
             onResetDemoData={handleResetDemoData}
             currentUser={currentUser}
@@ -747,7 +766,7 @@ function MainApp() {
               loadAllData();
             }}
             activeCompanyGstin={activeCompanyGstin}
-            activeCompany={activeCompany}
+            activeCompany={effectiveSettings}
           />
         )}
 
@@ -756,7 +775,7 @@ function MainApp() {
             onBack={() => setCurrentView('dashboard')}
             logs={userLogs}
             users={db.getAvailableUsers()}
-            companySettings={activeCompany}
+            companySettings={effectiveSettings}
             currentUser={currentUser}
             onRefreshLogs={handleRefreshLogs}
             onClearLogs={handleClearLogs}

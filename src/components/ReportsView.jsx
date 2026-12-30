@@ -45,11 +45,12 @@ import {
 import logoImg from '../assets/logo.png';
 import { enterpriseStore } from '../services/enterpriseStore';
 import { exportToCSV } from '../utils/excelExport';
+import { CompanyLedgerSection } from './CompanyLedgerSection';
 
 const COLORS = ['#0c3b31', '#15803d', '#ea8c25', '#0f766e', '#6366f1', '#8b5cf6', '#06b6d4'];
 
-export function ReportsView({ onBack, trips = [], clients = [], vehicles = [], invoices = [], companySettings, onNavigateToPayments }) {
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'clients' | 'fleet' | 'routes' | 'tds'
+export function ReportsView({ onBack, trips = [], clients = [], vehicles = [], invoices = [], payments = [], companySettings, onNavigateToPayments }) {
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'clients' | 'fleet' | 'routes' | 'tds' | 'ledger'
   const [tdsStatusMap, setTdsStatusMap] = useState(() => enterpriseStore.getTdsStatusMap());
   const creditNotes = useMemo(() => enterpriseStore.getCreditNotes(), []);
   const [selectedClient, setSelectedClient] = useState('all');
@@ -346,6 +347,18 @@ export function ReportsView({ onBack, trips = [], clients = [], vehicles = [], i
         >
           <CreditCard className="w-4 h-4" />
           <span>TDS & GST Tracking ({invoices.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('ledger')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'ledger'
+              ? 'bg-brand-navy text-white shadow-sm'
+              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+          }`}
+        >
+          <Download className="w-4 h-4" />
+          <span>Ledger Statement (PDF)</span>
         </button>
       </div>
 
@@ -1004,6 +1017,16 @@ export function ReportsView({ onBack, trips = [], clients = [], vehicles = [], i
           </div>
         );
       })()}
+      {/* TAB: COMPANY LEDGER STATEMENT (PDF) */}
+      {activeTab === 'ledger' && (
+        <CompanyLedgerSection
+          clients={clients}
+          trips={trips}
+          invoices={invoices}
+          payments={payments}
+          companySettings={companySettings}
+        />
+      )}
     </div>
   );
 }

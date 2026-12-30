@@ -188,7 +188,7 @@ export function CompanyLedgerSection({
       </div>
 
       {/* Ledger Table */}
-      <div id="printable-invoice" className="overflow-x-auto border border-slate-200 rounded-xl">
+      <div id="printable-ledger" className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full min-w-[780px] text-left text-xs">
           <thead className="bg-brand-navy text-white font-bold uppercase text-[10px] tracking-wider">
             <tr>

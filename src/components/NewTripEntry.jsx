@@ -53,6 +53,8 @@ export function NewTripEntry({
     invoice_no_ref: '',
     invoice_number: '',
     invoice_value: '',
+    eway_bill_number: '',
+    credit_bill_days: '',
     packages: '',
     description: '',
     unit_type: 'MT', // 'MT' | 'fixed' | 'custom'
@@ -103,9 +105,15 @@ export function NewTripEntry({
   let othersSubTotal = 0;
   if (Array.isArray(formData.other_charges)) {
     formData.other_charges.forEach(item => {
-      const amt = parseFloat(item.amount) || 0;
-      if (item.type === 'add') othersAddTotal += amt;
-      else if (item.type === 'subtract') othersSubTotal += amt;
+      const compAmt = parseFloat(item.company_amount !== undefined ? item.company_amount : item.amount) || 0;
+      const lorryAmt = parseFloat(item.lorry_amount) || 0;
+      if (item.type === 'add') {
+        othersAddTotal += compAmt;
+        othersSubTotal += lorryAmt;
+      } else if (item.type === 'subtract') {
+        othersSubTotal += compAmt;
+        othersAddTotal += lorryAmt;
+      }
     });
   }
 
@@ -231,7 +239,7 @@ export function NewTripEntry({
     setFormData(prev => {
       const newItems = [
         ...(prev.other_charges || []),
-        { id: 'charge_' + Date.now(), name: '', type: 'add', amount: '' }
+        { id: 'charge_' + Date.now(), name: '', type: 'add', amount: '', company_amount: '', lorry_amount: '' }
       ];
       return { ...prev, other_charges: newItems };
     });
@@ -405,11 +413,17 @@ export function NewTripEntry({
         invoice_no_ref: formData.invoice_number || formData.invoice_no_ref || '',
         invoice_number: formData.invoice_number || formData.invoice_no_ref || '',
         invoice_value: formData.invoice_value ? parseFloat(formData.invoice_value) : 0,
+        eway_bill_number: formData.eway_bill_number?.trim() || '',
+        credit_bill_days: formData.credit_bill_days ? parseInt(formData.credit_bill_days, 10) || 0 : 0,
         has_loading_unloading: formData.has_loading_unloading || 'no',
         loading_unloading_company_amount: formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_company_amount) || 0) : 0,
         loading_unloading_lorry_amount: formData.has_loading_unloading === 'yes' ? (parseFloat(formData.loading_unloading_lorry_amount) || 0) : 0,
         loading_unloading_amount: formData.has_loading_unloading === 'yes' ? ((parseFloat(formData.loading_unloading_company_amount) || 0) + (parseFloat(formData.loading_unloading_lorry_amount) || 0)) : 0,
-        other_charges: (formData.other_charges || []).filter(item => item.amount && parseFloat(item.amount) > 0),
+        other_charges: (formData.other_charges || []).filter(item =>
+          (parseFloat(item.company_amount) || 0) > 0 ||
+          (parseFloat(item.lorry_amount) || 0) > 0 ||
+          (parseFloat(item.amount) || 0) > 0
+        ),
       };
 
       const saved = await onSaveTrip(tripPayload);
@@ -446,11 +460,23 @@ export function NewTripEntry({
           </div>
         </div>
 
-        <div className="text-left sm:text-right">
-          <span className="text-[10px] font-black uppercase tracking-widest text-brand-gold-dark bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
-            LR Operations
-          </span>
-          <h2 className="text-base sm:text-lg font-black text-brand-navy font-display">New LR Entry</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('local-trips')}
+              className="inline-flex items-center space-x-1.5 text-xs font-bold text-brand-navy bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3.5 py-2 rounded-xl transition cursor-pointer"
+            >
+              <MapPin className="w-3.5 h-3.5 text-brand-gold-dark" />
+              <span>Go to Local Trips</span>
+            </button>
+          )}
+          <div className="text-left sm:text-right">
+            <span className="text-[10px] font-black uppercase tracking-widest text-brand-gold-dark bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+              LR Operations
+            </span>
+            <h2 className="text-base sm:text-lg font-black text-brand-navy font-display">New LR Entry</h2>
+          </div>
         </div>
       </div>
 
@@ -717,6 +743,39 @@ export function NewTripEntry({
                     onChange={handleChange}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    E-Way Bill Number
+                  </label>
+                  <input
+                    type="text"
+                    name="eway_bill_number"
+                    placeholder="e.g. 123456789012"
+                    value={formData.eway_bill_number}
+                    onChange={handleChange}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Credit Bill Days
+                  </label>
+                  <select
+                    name="credit_bill_days"
+                    value={formData.credit_bill_days}
+                    onChange={handleChange}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                  >
+                    <option value="">Immediate / No Credit</option>
+                    <option value="15">15 Days Credit</option>
+                    <option value="30">30 Days Credit</option>
+                    <option value="45">45 Days Credit</option>
+                    <option value="60">60 Days Credit</option>
+                    <option value="90">90 Days Credit</option>
+                  </select>
                 </div>
 
                 <div className="sm:col-span-2">
@@ -1056,22 +1115,42 @@ export function NewTripEntry({
                           </select>
                         </div>
 
-                        {/* Amount */}
+                        {/* Company Share Split */}
                         <div className="w-full md:w-36">
-                          <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wide mb-1">
-                            Amount (₹)
+                          <label className="block text-[10px] font-bold text-emerald-800 uppercase tracking-wide mb-1">
+                            Company Split (₹)
                           </label>
                           <div className="relative">
-                            <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-slate-400 font-bold text-xs">
+                            <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-emerald-600 font-bold text-xs">
                               {item.type === 'add' ? '+' : '−'} ₹
                             </span>
                             <input
                               type="number"
                               step="any"
                               placeholder="0.00"
-                              value={item.amount}
-                              onChange={(e) => handleUpdateOtherCharge(item.id, 'amount', e.target.value)}
-                              className="w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                              value={item.company_amount !== undefined ? item.company_amount : item.amount}
+                              onChange={(e) => handleUpdateOtherCharge(item.id, 'company_amount', e.target.value)}
+                              className="w-full pl-8 pr-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Lorry Share Split */}
+                        <div className="w-full md:w-36">
+                          <label className="block text-[10px] font-bold text-rose-800 uppercase tracking-wide mb-1">
+                            Lorry Split (₹)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-rose-500 font-bold text-xs">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              placeholder="0.00"
+                              value={item.lorry_amount || ''}
+                              onChange={(e) => handleUpdateOtherCharge(item.id, 'lorry_amount', e.target.value)}
+                              className="w-full pl-7 pr-3 py-2 bg-white border border-rose-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-400"
                             />
                           </div>
                         </div>

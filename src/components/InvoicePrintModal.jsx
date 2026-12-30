@@ -129,18 +129,18 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
   const qtyHeaderLabel = isAllFixed ? 'FIXED' : (hasMTFixed ? 'MT / FIXED' : 'MT');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-1 sm:p-4 overflow-y-auto animate-fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-1 sm:p-4 overflow-y-auto animate-fade-in print:static print:block print:bg-white print:p-0 print:overflow-visible">
       {/* Dynamic browser print page size injection */}
       <style>{`
         @media print {
           @page {
-            size: ${orientation === 'landscape' ? 'landscape' : 'portrait'} !important;
+            size: A4 ${orientation === 'landscape' ? 'landscape' : 'portrait'} !important;
             margin: 6mm !important;
           }
         }
       `}</style>
 
-      <div className={`bg-white rounded-2xl sm:rounded-3xl shadow-2xl w-full my-auto overflow-hidden border border-slate-200 flex flex-col max-h-[96vh] sm:max-h-[94vh] transition-all ${
+      <div className={`bg-white rounded-2xl sm:rounded-3xl shadow-2xl w-full my-auto overflow-hidden border border-slate-200 flex flex-col max-h-[96vh] sm:max-h-[94vh] transition-all print:block print:max-h-none print:max-w-none print:w-full print:rounded-none print:border-0 print:shadow-none print:overflow-visible ${
         orientation === 'landscape' ? 'max-w-6xl' : 'max-w-4xl'
       }`}>
         {/* Modal Action Header (Hidden in Print) */}

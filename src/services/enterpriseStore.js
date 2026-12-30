@@ -347,6 +347,8 @@ export const enterpriseStore = {
     taxableAmount = 0,
     gstPercent = 5,
     gstAmount = 0,
+    creditDays = 30,
+    dueDate = null,
     reason = '',
     createdBy = 'Admin',
   }) {
@@ -385,6 +387,8 @@ export const enterpriseStore = {
       gst_percent: gstPercent,
       gst_amount: finalGst,
       total_credit_amount: totalCredit,
+      credit_days: parseInt(creditDays, 10) || 0,
+      due_date: dueDate || null,
       reason:
         reason ||
         (creditType === 'gst_nullify'

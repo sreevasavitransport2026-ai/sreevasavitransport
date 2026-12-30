@@ -52,8 +52,9 @@ export function GenerateInvoice({
   const [poNumber, setPoNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [reverseCharge, setReverseCharge] = useState(true);
-  const [gstPercent, setGstPercent] = useState(5); // Fixed strictly to 5% or 18%
+  const [gstPercent, setGstPercent] = useState(5); // Fixed strictly to 0%, 5% or 18%
   const [tdsPercent, setTdsPercent] = useState(0); // 0, 1, 2, 3 or custom %
+  const [creditDays, setCreditDays] = useState(0); // Credit Bill period in days
   const [creditNotes, setCreditNotes] = useState(() => enterpriseStore.getCreditNotes());
   const [creditModalInvoice, setCreditModalInvoice] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -154,6 +155,12 @@ export function GenerateInvoice({
         tds_percent: parseFloat(tdsPercent) || 0,
         tds_amount: tdsAmount,
         net_after_tds: netAfterTds,
+        credit_days: parseInt(creditDays, 10) || 0,
+        due_date: (() => {
+          const d = invoiceDate ? new Date(invoiceDate) : new Date();
+          d.setDate(d.getDate() + (parseInt(creditDays, 10) || 0));
+          return d.toISOString().split('T')[0];
+        })(),
         notes,
         reverse_charge: reverseCharge,
       });
@@ -528,11 +535,11 @@ export function GenerateInvoice({
                 <span className="font-bold text-slate-900">₹{subTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
               </div>
 
-              {/* Fixed GST % Selector (5% or 18%) */}
+              {/* Fixed GST % Selector (0%, 5% or 18%) */}
               <div className="flex justify-between items-center text-slate-600 border-t border-slate-200/60 pt-2">
                 <span className="font-semibold text-slate-700">GST Rate (Fixed):</span>
                 <div className="inline-flex rounded-lg p-0.5 bg-slate-200/80 border border-slate-300 text-[10px] font-bold">
-                  {[5, 18].map(rate => (
+                  {[0, 5, 18].map(rate => (
                     <button
                       key={rate}
                       type="button"
@@ -543,6 +550,43 @@ export function GenerateInvoice({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Credit Bill Period (Days-Based) */}
+              <div className="space-y-1 border-t border-slate-200/60 pt-2">
+                <div className="flex justify-between items-center text-slate-600">
+                  <span className="font-semibold text-slate-700">Credit Bill Days:</span>
+                  <div className="inline-flex items-center gap-1">
+                    {[0, 15, 30, 45, 60].map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setCreditDays(d)}
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${Number(creditDays) === d ? 'bg-brand-navy text-white border-brand-navy' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}`}
+                      >
+                        {d}d
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min="0"
+                      max="365"
+                      value={creditDays}
+                      onChange={(e) => setCreditDays(e.target.value)}
+                      className="w-11 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[10px] font-mono text-right"
+                      title="Custom Credit Days"
+                    />
+                  </div>
+                </div>
+                {Number(creditDays) > 0 && (
+                  <p className="text-[10px] text-brand-navy font-semibold pl-1">
+                    Due Date: {(() => {
+                      const dt = invoiceDate ? new Date(invoiceDate) : new Date();
+                      dt.setDate(dt.getDate() + (parseInt(creditDays, 10) || 0));
+                      return dt.toISOString().split('T')[0];
+                    })()} ({creditDays} days credit)
+                  </p>
+                )}
               </div>
 
               {/* TDS % Selector (0 / 1 / 2 / 3 / custom) */}

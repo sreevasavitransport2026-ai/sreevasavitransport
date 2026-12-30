@@ -87,7 +87,7 @@ export function Navbar({
     if (id === 'dashboard') return true;
     if (id === 'users') return isUserAdmin;
     if (isUserAdmin) return true;
-    if (id === 'driver-tracking' || id === 'local-trips') return true;
+    if (id === 'driver-tracking' || id === 'local-trips' || id === 'bills') return true;
     return allowedModuleIds.includes(id);
   };
 
@@ -98,6 +98,7 @@ export function Navbar({
     { id: 'local-trips', label: 'Local Trips', icon: MapPin },
     { id: 'driver-tracking', label: 'Tracking', icon: Radio },
     { id: 'invoices', label: 'Invoices', icon: FileCheck },
+    { id: 'bills', label: 'Bills', icon: ClipboardList },
     { id: 'payments', label: 'Payments', icon: CreditCard },
   ].filter((item) => canAccess(item.id));
 

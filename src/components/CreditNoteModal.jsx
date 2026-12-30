@@ -2,18 +2,31 @@ import React, { useState } from 'react';
 import { FileWarning, X } from 'lucide-react';
 import { enterpriseStore } from '../services/enterpriseStore';
 
+const computeDueDate = (dateStr, days) => {
+  const d = dateStr ? new Date(dateStr) : new Date();
+  const num = parseInt(days, 10) || 0;
+  d.setDate(d.getDate() + num);
+  return d.toISOString().split('T')[0];
+};
+
 export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreated }) {
   const [creditType, setCreditType] = useState('gst_nullify'); // 'gst_nullify' | 'partial' | 'full'
-  const [gstPercent, setGstPercent] = useState(Number(invoice?.gst_percent) === 18 ? 18 : 5);
+  const [gstPercent, setGstPercent] = useState(() => {
+    const g = Number(invoice?.gst_percent);
+    return g === 18 ? 18 : g === 0 ? 0 : 5;
+  });
+  const [creditDays, setCreditDays] = useState(Number(invoice?.credit_days) || 30);
   const [taxableAmount, setTaxableAmount] = useState('');
   const [reason, setReason] = useState('');
 
   if (!isOpen || !invoice) return null;
 
   const baseGst =
-    Number(invoice.gst_amount) > 0
-      ? Number(invoice.gst_amount)
-      : Math.round(((Number(invoice.sub_total || 0) * gstPercent) / 100) * 100) / 100;
+    gstPercent === 0
+      ? 0
+      : Number(invoice.gst_amount) > 0
+        ? Number(invoice.gst_amount)
+        : Math.round(((Number(invoice.sub_total || 0) * gstPercent) / 100) * 100) / 100;
 
   const computedCredit =
     creditType === 'gst_nullify'
@@ -23,6 +36,8 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
         : (parseFloat(taxableAmount) || 0) +
           Math.round((((parseFloat(taxableAmount) || 0) * gstPercent) / 100) * 100) / 100;
 
+  const dueDate = computeDueDate(invoice.invoice_date, creditDays);
+
   const handleSubmit = (e) => {
     e.preventDefault();
     const cn = enterpriseStore.createCreditNote({
@@ -31,7 +46,11 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
       taxableAmount: creditType === 'partial' ? parseFloat(taxableAmount) || 0 : 0,
       gstPercent,
       gstAmount: baseGst,
-      reason: reason.trim(),
+      creditDays: parseInt(creditDays, 10) || 0,
+      dueDate,
+      reason:
+        reason.trim() ||
+        `Credit period: ${creditDays} days (Due ${dueDate}). ${creditType === 'gst_nullify' ? 'GST nullified.' : ''}`,
       createdBy: currentUser?.full_name || currentUser?.username || 'Admin',
     });
     setReason('');
@@ -72,7 +91,7 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
         <div className="grid grid-cols-3 gap-2">
           {[
             { id: 'gst_nullify', label: 'GST Nullify', desc: 'Avoid double GST' },
-            { id: 'partial', label: 'Partial Credit', desc: 'Adjust amount' },
+            { id: 'partial', label: 'Partial Credit', desc: 'Adjust bill' },
             { id: 'full', label: 'Full Credit', desc: 'Cancel whole bill' },
           ].map((opt) => (
             <button
@@ -97,13 +116,50 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
           ))}
         </div>
 
+        {/* Credit Period (Days-Based) */}
+        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <label className="text-[10px] font-bold uppercase text-slate-600">
+              Credit Bill Period (Days)
+            </label>
+            <span className="text-[11px] font-bold text-brand-navy">
+              Due Date: <span className="font-mono">{dueDate}</span>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[15, 30, 45, 60, 90].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setCreditDays(d)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                  Number(creditDays) === d
+                    ? 'bg-brand-navy text-white border-brand-navy'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                {d} Days
+              </button>
+            ))}
+            <input
+              type="number"
+              min="0"
+              max="365"
+              value={creditDays}
+              onChange={(e) => setCreditDays(e.target.value)}
+              className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono text-right"
+              title="Custom Credit Days"
+            />
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 gap-3 text-xs">
           <div>
             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-              GST Rate (Fixed)
+              GST Rate (0% / 5% / 18%)
             </label>
-            <div className="flex gap-2">
-              {[5, 18].map((rate) => (
+            <div className="flex gap-1.5">
+              {[0, 5, 18].map((rate) => (
                 <button
                   key={rate}
                   type="button"
@@ -123,7 +179,7 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
           {creditType === 'partial' && (
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                Taxable Credit (₹)
+                Taxable Adjustment (₹)
               </label>
               <input
                 type="number"
@@ -144,7 +200,7 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
             <strong>₹{Number(invoice.sub_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
           </div>
           <div className="flex justify-between">
-            <span>Original / Applicable GST ({gstPercent}%):</span>
+            <span>Applicable GST ({gstPercent}%):</span>
             <strong>₹{baseGst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
           </div>
           <div className="flex justify-between text-sm font-black text-brand-navy border-t border-amber-200 pt-1">
@@ -161,7 +217,7 @@ export function CreditNoteModal({ isOpen, invoice, currentUser, onClose, onCreat
             rows={2}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Revised bill requested by company; GST nullified to prevent double GST."
+            placeholder="e.g. Revised bill requested by company; GST nullified."
             className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-brand-navy"
           />
         </div>
