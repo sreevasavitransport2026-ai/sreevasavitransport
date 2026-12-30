@@ -60,7 +60,9 @@ export function DriverTrackingView({ onBack, trips = [], localTrips = [], compan
   useEffect(() => {
     const onStorage = () => refreshData();
     window.addEventListener('storage', onStorage);
-    const interval = setInterval(refreshData, 10000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshData();
+    }, 30000);
     return () => {
       window.removeEventListener('storage', onStorage);
       clearInterval(interval);

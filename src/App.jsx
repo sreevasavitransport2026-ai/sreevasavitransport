@@ -1,31 +1,42 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
 import { db } from './services/db';
 import { Dashboard } from './components/Dashboard';
-import { NewTripEntry } from './components/NewTripEntry';
-import { TripStatusBoard } from './components/TripStatusBoard';
-import { GenerateInvoice } from './components/GenerateInvoice';
-import { ClientsView } from './components/ClientsView';
-import { VehiclesView } from './components/VehiclesView';
-import { ReportsView } from './components/ReportsView';
-import { SettingsView } from './components/SettingsView';
 import { LoginPage } from './components/LoginPage';
-import { UserManagementView } from './components/UserManagementView';
-import { PaymentsView } from './components/PaymentsView';
-import { DirectInvoiceEntry } from './components/DirectInvoiceEntry';
 import { CompanySelectionModal } from './components/CompanySelectionModal';
-import { UserLogsView } from './components/UserLogsView';
-import { DriverTrackingView } from './components/DriverTrackingView';
-import { DriverTrackPage } from './components/DriverTrackPage';
-import { CustomerTrackPage } from './components/CustomerTrackPage';
-import { LocalTripsView } from './components/LocalTripsView';
-import { NotificationsView } from './components/NotificationsView';
-import { BillsView } from './components/BillsView';
 import { AdminNotificationPopup } from './components/AdminNotificationPopup';
 import { Navbar } from './components/Navbar';
 import { localModulesDb } from './services/localModulesDb';
 import { enterpriseStore } from './services/enterpriseStore';
 import logoImg from './assets/logo.png';
+
+// Lazy-load secondary modules so initial bundle parses & boots much faster
+const NewTripEntry = lazy(() => import('./components/NewTripEntry').then(m => ({ default: m.NewTripEntry })));
+const TripStatusBoard = lazy(() => import('./components/TripStatusBoard').then(m => ({ default: m.TripStatusBoard })));
+const GenerateInvoice = lazy(() => import('./components/GenerateInvoice').then(m => ({ default: m.GenerateInvoice })));
+const ClientsView = lazy(() => import('./components/ClientsView').then(m => ({ default: m.ClientsView })));
+const VehiclesView = lazy(() => import('./components/VehiclesView').then(m => ({ default: m.VehiclesView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
+const UserManagementView = lazy(() => import('./components/UserManagementView').then(m => ({ default: m.UserManagementView })));
+const PaymentsView = lazy(() => import('./components/PaymentsView').then(m => ({ default: m.PaymentsView })));
+const DirectInvoiceEntry = lazy(() => import('./components/DirectInvoiceEntry').then(m => ({ default: m.DirectInvoiceEntry })));
+const UserLogsView = lazy(() => import('./components/UserLogsView').then(m => ({ default: m.UserLogsView })));
+const DriverTrackingView = lazy(() => import('./components/DriverTrackingView').then(m => ({ default: m.DriverTrackingView })));
+const DriverTrackPage = lazy(() => import('./components/DriverTrackPage').then(m => ({ default: m.DriverTrackPage })));
+const CustomerTrackPage = lazy(() => import('./components/CustomerTrackPage').then(m => ({ default: m.CustomerTrackPage })));
+const LocalTripsView = lazy(() => import('./components/LocalTripsView').then(m => ({ default: m.LocalTripsView })));
+const NotificationsView = lazy(() => import('./components/NotificationsView').then(m => ({ default: m.NotificationsView })));
+const BillsView = lazy(() => import('./components/BillsView').then(m => ({ default: m.BillsView })));
+
+const ViewLoader = () => (
+  <div className="min-h-[50vh] flex items-center justify-center p-8 text-brand-navy">
+    <div className="flex items-center gap-3 text-sm font-semibold">
+      <div className="w-5 h-5 border-2 border-brand-navy border-t-transparent rounded-full animate-spin" />
+      <span>Loading module...</span>
+    </div>
+  </div>
+);
 
 const VALID_VIEWS = [
   'dashboard',
@@ -74,7 +85,11 @@ export function App() {
     ? new URLSearchParams(window.location.search).get('customer-track')
     : null;
   if (customerTrackToken) {
-    return <CustomerTrackPage token={customerTrackToken} />;
+    return (
+      <Suspense fallback={<ViewLoader />}>
+        <CustomerTrackPage token={customerTrackToken} />
+      </Suspense>
+    );
   }
 
   // Public standalone route for shared Driver Live Tracking links (?track=TOKEN)
@@ -82,7 +97,11 @@ export function App() {
     ? new URLSearchParams(window.location.search).get('track')
     : null;
   if (trackToken) {
-    return <DriverTrackPage token={trackToken} />;
+    return (
+      <Suspense fallback={<ViewLoader />}>
+        <DriverTrackPage token={trackToken} />
+      </Suspense>
+    );
   }
   return <MainApp />;
 }
@@ -175,39 +194,71 @@ function MainApp() {
     ? { ...activeCompany, ...companySettings, gstin: companySettings.gstin || activeCompany.gstin }
     : activeCompany;
 
-  // Load all data on mount
+  // Load core data first so UI unlocks immediately, then sync secondary tables in background
   const loadAllData = async () => {
     try {
       const freshUser = db.getCurrentUser();
       if (freshUser) {
         setCurrentUser(freshUser);
       }
-      const [cList, vList, tList, invList, pList, setts, logsList] = await Promise.all([
+      const [cList, vList, tList, invList, pList, setts] = await Promise.all([
         db.getClients(),
         db.getVehicles(),
         db.getTrips(),
         db.getInvoices(),
         db.getPayments(),
         db.getCompanySettings(activeCompanyGstin),
-        db.getUserLogs(),
-        enterpriseStore.syncFromSupabase(),
-        localModulesDb.syncFromSupabase(),
       ]);
+
+      // Stitch trips onto invoices in O(N) to avoid race condition during parallel fetch
+      const tripsByInvId = new Map();
+      const tripsByInvNo = new Map();
+      for (let i = 0; i < tList.length; i++) {
+        const t = tList[i];
+        if (t.invoice_id) {
+          if (!tripsByInvId.has(t.invoice_id)) tripsByInvId.set(t.invoice_id, []);
+          tripsByInvId.get(t.invoice_id).push(t);
+        }
+        const noKey = t.direct_invoice_number || t.invoice_number;
+        if (noKey) {
+          if (!tripsByInvNo.has(noKey)) tripsByInvNo.set(noKey, []);
+          tripsByInvNo.get(noKey).push(t);
+        }
+      }
+      const stitchedInvoices = invList.map(inv => {
+        if (inv.trips && inv.trips.length > 0) return inv;
+        const byId = tripsByInvId.get(inv.id) || [];
+        const byNo = inv.invoice_number ? (tripsByInvNo.get(inv.invoice_number) || []) : [];
+        const tripsForInv = byId.length === 0 ? byNo : byNo.length === 0 ? byId : (() => {
+          const seen = new Set(byId.map(x => x.id));
+          return [...byId, ...byNo.filter(x => !seen.has(x.id))];
+        })();
+        return { ...inv, trips: tripsForInv };
+      });
+
       setClients(cList);
       setVehicles(vList);
       setTrips(tList);
-      setInvoices(invList);
+      setInvoices(stitchedInvoices);
       setPayments(pList);
       setCompanySettings(setts);
-      setUserLogs(logsList || []);
-      setLocalTrips(localModulesDb.getLocalTrips());
-      setTrackingLinks(localModulesDb.getTrackingLinks());
-      if (freshUser?.role === 'admin' && enterpriseStore.getUnreadCount() > 0) {
-        setShowAdminNotifPopup(true);
-      }
+      setIsLoading(false);
+
+      // Background sync for secondary modules (logs, notifications, local trips, tracking)
+      Promise.all([
+        db.getUserLogs().then(logs => setUserLogs(logs || [])).catch(() => {}),
+        enterpriseStore.syncFromSupabase().then(() => {
+          if (freshUser?.role === 'admin' && enterpriseStore.getUnreadCount() > 0) {
+            setShowAdminNotifPopup(true);
+          }
+        }).catch(() => {}),
+        localModulesDb.syncFromSupabase().then(() => {
+          setLocalTrips(localModulesDb.getLocalTrips());
+          setTrackingLinks(localModulesDb.getTrackingLinks());
+        }).catch(() => {}),
+      ]);
     } catch (err) {
       console.error('Failed to load application data', err);
-    } finally {
       setIsLoading(false);
     }
   };
@@ -224,63 +275,101 @@ function MainApp() {
     !currentUser.assigned_company_ids.includes('ALL');
 
   // 1. Filter trips strictly by active firm GSTIN (Sree Vasavi Transport vs Sree Vasavi Logistics)
-  const firmTrips = trips.filter(t => (t.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin);
+  const firmTrips = useMemo(
+    () => trips.filter(t => (t.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin),
+    [trips, activeCompanyGstin]
+  );
 
   // 2. Filter invoices strictly by active firm GSTIN
-  const firmInvoices = invoices.filter(inv => (inv.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin);
+  const firmInvoices = useMemo(
+    () => invoices.filter(inv => (inv.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin),
+    [invoices, activeCompanyGstin]
+  );
 
   // 3. Filter clients strictly by active firm GSTIN
-  const firmClients = clients.filter(c => (c.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin);
+  const firmClients = useMemo(
+    () => clients.filter(c => (c.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin),
+    [clients, activeCompanyGstin]
+  );
 
   // 4. Filter vehicles strictly by active firm GSTIN
-  const firmVehicles = vehicles.filter(v => (v.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin);
+  const firmVehicles = useMemo(
+    () => vehicles.filter(v => (v.company_gstin || '33GUPS2382N1ZF') === activeCompanyGstin),
+    [vehicles, activeCompanyGstin]
+  );
 
   // 5. Filter clients based on user assigned company scope (within active firm)
-  const accessibleClients = hasCompanyFilter
-    ? firmClients.filter(c => currentUser.assigned_company_ids.includes(c.id))
-    : firmClients;
+  const accessibleClients = useMemo(
+    () => hasCompanyFilter
+      ? firmClients.filter(c => currentUser.assigned_company_ids.includes(c.id))
+      : firmClients,
+    [hasCompanyFilter, firmClients, currentUser]
+  );
 
   // 6. Filter trips based on user assigned company scope
-  const accessibleTrips = hasCompanyFilter
-    ? firmTrips.filter(t => currentUser.assigned_company_ids.includes(t.client_id))
-    : firmTrips;
+  const accessibleTrips = useMemo(
+    () => hasCompanyFilter
+      ? firmTrips.filter(t => currentUser.assigned_company_ids.includes(t.client_id))
+      : firmTrips,
+    [hasCompanyFilter, firmTrips, currentUser]
+  );
 
   // 7. Filter invoices based on user assigned company scope
-  const accessibleInvoices = hasCompanyFilter
-    ? firmInvoices.filter(inv => currentUser.assigned_company_ids.includes(inv.client_id))
-    : firmInvoices;
+  const accessibleInvoices = useMemo(
+    () => hasCompanyFilter
+      ? firmInvoices.filter(inv => currentUser.assigned_company_ids.includes(inv.client_id))
+      : firmInvoices,
+    [hasCompanyFilter, firmInvoices, currentUser]
+  );
 
   // 8. Accessible vehicles strictly for active firm
   const accessibleVehicles = firmVehicles;
 
-  // Compute live dashboard metrics scoped to accessible data
-  const bookedCount = accessibleTrips.filter(t => t.status === 'booked').length;
-  const inTransitCount = accessibleTrips.filter(t => t.status === 'in_transit').length;
-  const completedCount = accessibleTrips.filter(t => t.status === 'completed').length;
-  const unInvoicedCount = accessibleTrips.filter(t => t.status === 'completed' && !t.invoiced).length;
-  const totalFreight = accessibleTrips.reduce((acc, t) => acc + (parseFloat(t.freight_amount) || 0), 0);
-  const totalPaid = accessibleTrips.reduce((acc, t) => acc + (parseFloat(t.vehicle_freight) || 0), 0);
-  const totalProfit = accessibleTrips.reduce((acc, t) => acc + (parseFloat(t.profit) || 0), 0);
-  const totalCollected = accessibleTrips.reduce((acc, t) => acc + (parseFloat(t.total_paid_amount) || 0), 0);
-  const pendingPaymentsCount = accessibleTrips.filter(t => (t.payment_status || 'pending') !== 'full_payment').length;
+  // Compute live dashboard metrics scoped to accessible data (memoized)
+  const dashboardMetrics = useMemo(() => {
+    let bookedCount = 0;
+    let inTransitCount = 0;
+    let completedCount = 0;
+    let unInvoicedCount = 0;
+    let totalFreight = 0;
+    let totalPaid = 0;
+    let totalProfit = 0;
+    let totalCollected = 0;
+    let pendingPaymentsCount = 0;
 
-  const dashboardMetrics = {
-    totalTrips: accessibleTrips.length,
-    bookedCount,
-    inTransitCount,
-    completedCount,
-    unInvoicedCount,
-    clientsCount: accessibleClients.length,
-    vehiclesCount: accessibleVehicles.length,
-    totalProfit,
-    totalFreight,
-    totalPaid,
-    totalCollected,
-    pendingPaymentsCount,
-    trackingLinksCount: trackingLinks.filter(l => l.is_active !== false).length,
-    localTripsCount: localTrips.length,
-    localUnbilledCount: localTrips.filter(t => t.status === 'completed' && !t.invoiced).length,
-  };
+    for (let i = 0; i < accessibleTrips.length; i++) {
+      const t = accessibleTrips[i];
+      if (t.status === 'booked') bookedCount++;
+      else if (t.status === 'in_transit') inTransitCount++;
+      else if (t.status === 'completed') {
+        completedCount++;
+        if (!t.invoiced) unInvoicedCount++;
+      }
+      totalFreight += parseFloat(t.freight_amount) || 0;
+      totalPaid += parseFloat(t.vehicle_freight) || 0;
+      totalProfit += parseFloat(t.profit) || 0;
+      totalCollected += parseFloat(t.total_paid_amount) || 0;
+      if ((t.payment_status || 'pending') !== 'full_payment') pendingPaymentsCount++;
+    }
+
+    return {
+      totalTrips: accessibleTrips.length,
+      bookedCount,
+      inTransitCount,
+      completedCount,
+      unInvoicedCount,
+      clientsCount: accessibleClients.length,
+      vehiclesCount: accessibleVehicles.length,
+      totalProfit,
+      totalFreight,
+      totalPaid,
+      totalCollected,
+      pendingPaymentsCount,
+      trackingLinksCount: trackingLinks.filter(l => l.is_active !== false).length,
+      localTripsCount: localTrips.length,
+      localUnbilledCount: localTrips.filter(t => t.status === 'completed' && !t.invoiced).length,
+    };
+  }, [accessibleTrips, accessibleClients.length, accessibleVehicles.length, trackingLinks, localTrips]);
 
   // Safe navigation with permission check
   const handleNavigate = (viewId) => {
@@ -334,7 +423,17 @@ function MainApp() {
       actor_name: actor,
     });
     enterpriseStore.checkAndNotifyLowMargin({ ...tripData, id: saved?.id || tripData.id }, actor);
-    await loadAllData();
+    if (saved) {
+      setTrips(prev => {
+        const idx = prev.findIndex(t => t.id === saved.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...saved };
+          return next;
+        }
+        return [saved, ...prev];
+      });
+    }
     if (tripData.id) {
       setSuccessModal({
         title: "LR Record Updated Successfully!",
@@ -348,7 +447,7 @@ function MainApp() {
 
   const handleUpdateTripStatus = async (tripId, newStatus) => {
     await db.updateTripStatus(tripId, newStatus);
-    await loadAllData();
+    setTrips(prev => prev.map(t => (t.id === tripId ? { ...t, status: newStatus } : t)));
     const label = newStatus === 'in_transit' ? 'In Transit (Dispatched)' : newStatus === 'completed' ? 'Completed' : newStatus;
     setSuccessModal({
       title: "Trip Status Updated!",
@@ -359,7 +458,9 @@ function MainApp() {
   };
 
   const handleTripCompleted = async (completedTrip) => {
-    await loadAllData();
+    if (completedTrip?.id) {
+      setTrips(prev => prev.map(t => (t.id === completedTrip.id ? { ...t, ...completedTrip, status: 'completed' } : t)));
+    }
     setSuccessModal({
       title: "Consignment Completed & Signed POD Uploaded!",
       message: `Trip #${completedTrip?.load_id || completedTrip?.lr_number || ''} completed with proof of delivery.`,
@@ -386,7 +487,17 @@ function MainApp() {
       entity_id: inv?.id,
       actor_name: actor,
     });
-    await loadAllData();
+    if (inv) {
+      setInvoices(prev => [inv, ...prev.filter(i => i.id !== inv.id)]);
+      const tripIdSet = new Set(invoicePayload.tripIds || []);
+      if (tripIdSet.size > 0) {
+        setTrips(prev => prev.map(t => (
+          tripIdSet.has(t.id)
+            ? { ...t, invoiced: true, invoice_id: inv.id, direct_invoice_number: inv.invoice_number }
+            : t
+        )));
+      }
+    }
     setSuccessModal({
       title: "Tax Invoice Generated Successfully!",
       message: `Tax Invoice #${inv?.invoice_number || invoicePayload.invoice_number || ''} has been created and saved.`,
@@ -402,7 +513,13 @@ function MainApp() {
       company_gstin: activeCompanyGstin,
       company_name: activeCompany.company_name
     });
-    await loadAllData();
+    if (result?.invoice) {
+      setInvoices(prev => [result.invoice, ...prev.filter(i => i.id !== result.invoice.id)]);
+    }
+    if (Array.isArray(result?.trips) && result.trips.length > 0) {
+      const existingIds = new Set(result.trips.map(t => t.id));
+      setTrips(prev => [...result.trips, ...prev.filter(t => !existingIds.has(t.id))]);
+    }
     setSuccessModal({
       title: "Direct Entry Submitted Successfully!",
       message: `Direct Invoice #${result?.invoice?.invoice_number || directPayload.invoice_number || ''} and completed trip records created.`,
@@ -419,7 +536,17 @@ function MainApp() {
       company_gstin: clientData.company_gstin || activeCompanyGstin,
       company_name: clientData.company_name || activeCompany.company_name
     });
-    await loadAllData();
+    if (saved) {
+      setClients(prev => {
+        const idx = prev.findIndex(c => c.id === saved.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...saved };
+          return next;
+        }
+        return [saved, ...prev];
+      });
+    }
     setSuccessModal({
       title: "Client Profile Saved!",
       message: `Client account "${clientData.name || ''}" saved successfully.`,
@@ -431,7 +558,7 @@ function MainApp() {
 
   const handleDeleteClient = async (id) => {
     await db.deleteClient(id);
-    await loadAllData();
+    setClients(prev => prev.filter(c => c.id !== id));
   };
 
   // VEHICLE ACTIONS
@@ -441,7 +568,17 @@ function MainApp() {
       company_gstin: vehicleData.company_gstin || activeCompanyGstin,
       company_name: vehicleData.company_name || activeCompany.company_name
     });
-    await loadAllData();
+    if (saved) {
+      setVehicles(prev => {
+        const idx = prev.findIndex(v => v.id === saved.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...saved };
+          return next;
+        }
+        return [saved, ...prev];
+      });
+    }
     setSuccessModal({
       title: "Vehicle Saved Successfully!",
       message: `Lorry / Vehicle "${vehicleData.vehicle_number || vehicleData.truck_number || ''}" details saved.`,
@@ -453,22 +590,23 @@ function MainApp() {
 
   const handleDeleteVehicle = async (id) => {
     await db.deleteVehicle(id);
-    await loadAllData();
+    setVehicles(prev => prev.filter(v => v.id !== id));
   };
 
   const handleDeleteTrip = async (id) => {
     await db.deleteTrip(id);
-    await loadAllData();
+    setTrips(prev => prev.filter(t => t.id !== id));
   };
 
   const handleDeleteInvoice = async (id) => {
     await db.deleteInvoice(id);
-    await loadAllData();
+    setInvoices(prev => prev.filter(inv => inv.id !== id));
+    setTrips(prev => prev.map(t => (t.invoice_id === id ? { ...t, invoiced: false, invoice_id: null } : t)));
   };
 
   const handleDeletePayment = async (id) => {
     await db.deletePayment(id);
-    await loadAllData();
+    setPayments(prev => prev.filter(p => p.id !== id));
   };
 
   // PAYMENT ACTIONS
@@ -491,7 +629,30 @@ function MainApp() {
       entity_id: saved?.id,
       actor_name: actor,
     });
-    await loadAllData();
+    if (saved) {
+      setPayments(prev => [saved, ...prev.filter(p => p.id !== saved.id)]);
+    }
+    if (paymentPayload.trip_id) {
+      const amt = parseFloat(paymentPayload.amount) || 0;
+      setTrips(prev => prev.map(t => {
+        if (t.id !== paymentPayload.trip_id) return t;
+        const totalPaid = (parseFloat(t.total_paid_amount) || 0) + amt;
+        const freight = parseFloat(t.freight_amount) || 0;
+        const balance = Math.max(0, freight - totalPaid);
+        const status = balance <= 0
+          ? 'full_payment'
+          : paymentPayload.payment_type === 'half_payment'
+            ? 'half_payment'
+            : 'advance';
+        return {
+          ...t,
+          total_paid_amount: totalPaid,
+          balance_amount: balance,
+          payment_status: status,
+          advance_paid: paymentPayload.payment_type === 'advance' ? (parseFloat(t.advance_paid) || 0) + amt : t.advance_paid,
+        };
+      }));
+    }
     setSuccessModal({
       title: "Payment Recorded Successfully!",
       message: `Payment entry of ₹${Number(paymentPayload.amount || 0).toLocaleString('en-IN')} saved to ledger.`,
@@ -586,6 +747,7 @@ function MainApp() {
 
       {/* Module Views Router */}
       <main className="flex-1 w-full min-w-0">
+        <Suspense fallback={<ViewLoader />}>
         {currentView === 'dashboard' && (
           <Dashboard
             onNavigate={handleNavigate}
@@ -788,6 +950,7 @@ function MainApp() {
             currentUser={currentUser}
           />
         )}
+        </Suspense>
       </main>
 
       {/* GLOBAL SUCCESS SUBMISSION POPUP MODAL */}

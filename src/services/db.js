@@ -1402,10 +1402,27 @@ export function calculateProfit(freightAmount, vehicleFreight) {
 }
 
 // Local Storage Helper Utilities
+// Fast in-memory cache so large Supabase tables (5,000+ trips) never block the main thread via localStorage JSON serialization
+const RAM_CACHE = new Map();
+const RAM_ONLY_KEYS_WHEN_SUPABASE = new Set([
+  STORAGE_KEYS.CLIENTS,
+  STORAGE_KEYS.VEHICLES,
+  STORAGE_KEYS.TRIPS,
+  STORAGE_KEYS.INVOICES,
+  STORAGE_KEYS.PAYMENTS,
+  STORAGE_KEYS.USER_LOGS,
+]);
+
 function getLocalItem(key, fallback) {
+  if (RAM_CACHE.has(key)) return RAM_CACHE.get(key);
+  if (isSupabaseConfigured && RAM_ONLY_KEYS_WHEN_SUPABASE.has(key)) {
+    return fallback;
+  }
   try {
     const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    const parsed = raw ? JSON.parse(raw) : fallback;
+    RAM_CACHE.set(key, parsed);
+    return parsed;
   } catch (e) {
     console.error('Error reading localStorage key', key, e);
     return fallback;
@@ -1413,6 +1430,10 @@ function getLocalItem(key, fallback) {
 }
 
 function setLocalItem(key, val) {
+  RAM_CACHE.set(key, val);
+  if (isSupabaseConfigured && RAM_ONLY_KEYS_WHEN_SUPABASE.has(key)) {
+    return;
+  }
   try {
     localStorage.setItem(key, JSON.stringify(val));
   } catch (e) {
@@ -1570,20 +1591,29 @@ if (typeof window !== 'undefined') {
   ensureSeedData();
 }
 
-// Paginated Supabase fetcher — removes PostgREST's default 1,000-row cap
+// Parallel paginated Supabase fetcher — removes PostgREST's 1,000-row cap AND loads all pages simultaneously
 async function fetchAllRows(table, selectQuery = '*', orderCol = 'created_at', ascending = false) {
   const PAGE_SIZE = 1000;
-  let all = [];
-  let from = 0;
-  while (true) {
+  const countRes = await supabase.from(table).select('id', { count: 'exact', head: true });
+  if (countRes.error || !countRes.count || countRes.count <= PAGE_SIZE) {
+    let q = supabase.from(table).select(selectQuery).range(0, PAGE_SIZE - 1);
+    if (orderCol) q = q.order(orderCol, { ascending });
+    return await q;
+  }
+
+  const totalPages = Math.ceil(countRes.count / PAGE_SIZE);
+  const requests = Array.from({ length: totalPages }, (_, idx) => {
+    const from = idx * PAGE_SIZE;
     let q = supabase.from(table).select(selectQuery).range(from, from + PAGE_SIZE - 1);
     if (orderCol) q = q.order(orderCol, { ascending });
-    const { data, error } = await q;
-    if (error) return { data: all.length > 0 ? all : null, error };
-    if (!Array.isArray(data) || data.length === 0) break;
-    all = all.concat(data);
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
+    return q;
+  });
+
+  const results = await Promise.all(requests);
+  let all = [];
+  for (const r of results) {
+    if (r.error) return { data: all.length > 0 ? all : null, error: r.error };
+    if (Array.isArray(r.data)) all = all.concat(r.data);
   }
   return { data: all, error: null };
 }
@@ -1783,8 +1813,20 @@ export const db = {
         const { data, error } = await fetchAllRows('trips', '*, vehicles(*), clients(*)', 'loading_date', false);
         if (!error && Array.isArray(data)) {
           const localStored = getLocalItem(STORAGE_KEYS.TRIPS, []) || [];
+          const localById = new Map();
+          const localByLoadId = new Map();
+          for (let i = 0; i < localStored.length; i++) {
+            const ls = localStored[i];
+            if (ls.id) localById.set(ls.id, ls);
+            if (ls.load_id) localByLoadId.set(ls.load_id, ls);
+          }
+
+          const mappedIds = new Set();
+          const mappedLoadIds = new Set();
           const mappedTrips = data.map(t => {
-            const localMatch = localStored.find(ls => ls.id === t.id || (ls.load_id && ls.load_id === t.load_id));
+            if (t.id) mappedIds.add(t.id);
+            if (t.load_id) mappedLoadIds.add(t.load_id);
+            const localMatch = localById.get(t.id) || (t.load_id ? localByLoadId.get(t.load_id) : undefined);
             const allFileUrls = (Array.isArray(t.lr_file_urls) && t.lr_file_urls.length > 0)
               ? t.lr_file_urls
               : (Array.isArray(localMatch?.lr_file_urls) && localMatch.lr_file_urls.length > 0)
@@ -1809,9 +1851,11 @@ export const db = {
               balance_amount: balance,
             };
           });
-          // Merge with any locally stored trips (e.g. direct entry or offline) not yet synced
-          const localOnlyTrips = localStored.filter(lt => !mappedTrips.some(mt => mt.id === lt.id || (mt.load_id && mt.load_id === lt.load_id)));
-          const combinedTrips = [...mappedTrips, ...localOnlyTrips];
+          // Merge with any locally stored trips (e.g. direct entry or offline) not yet synced — O(N)
+          const localOnlyTrips = localStored.filter(
+            lt => !mappedIds.has(lt.id) && !(lt.load_id && mappedLoadIds.has(lt.load_id))
+          );
+          const combinedTrips = localOnlyTrips.length > 0 ? [...mappedTrips, ...localOnlyTrips] : mappedTrips;
           setLocalItem(STORAGE_KEYS.TRIPS, combinedTrips);
           return combinedTrips;
         }
@@ -1823,6 +1867,8 @@ export const db = {
     const localTrips = getLocalItem(STORAGE_KEYS.TRIPS, isSupabaseConfigured ? [] : INITIAL_TRIPS);
     const clients = getLocalItem(STORAGE_KEYS.CLIENTS, []);
     const vehicles = getLocalItem(STORAGE_KEYS.VEHICLES, []);
+    const clientMap = new Map(clients.map(c => [c.id, c]));
+    const vehicleMap = new Map(vehicles.map(v => [v.id, v]));
 
     return localTrips.map(t => {
       const freight = parseFloat(t.freight_amount) || 0;
@@ -1832,8 +1878,8 @@ export const db = {
       return {
         ...t,
         profit: calculateProfit(t.freight_amount, t.vehicle_freight),
-        client: clients.find(c => c.id === t.client_id) || null,
-        vehicle: vehicles.find(v => v.id === t.vehicle_id) || null,
+        client: clientMap.get(t.client_id) || null,
+        vehicle: vehicleMap.get(t.vehicle_id) || null,
         payment_status: pStatus,
         total_paid_amount: totalPaid,
         advance_paid: parseFloat(t.advance_paid) || 0,
@@ -2086,17 +2132,49 @@ export const db = {
       try {
         const { data, error } = await fetchAllRows('invoices', '*, clients(*)', 'created_at', false);
         if (!error && Array.isArray(data)) {
-          const allTrips = getLocalItem(STORAGE_KEYS.TRIPS, []);
-          const invoices = data.map(inv => ({
-            ...inv,
-            client: inv.client || inv.clients || null,
-            trips: (inv.trips && inv.trips.length > 0)
-              ? inv.trips
-              : allTrips.filter(t => t.invoice_id === inv.id || (inv.invoice_number && (t.direct_invoice_number === inv.invoice_number || t.invoice_number === inv.invoice_number)))
-          }));
+          const allTrips = getLocalItem(STORAGE_KEYS.TRIPS, []) || [];
+          const tripsByInvId = new Map();
+          const tripsByInvNo = new Map();
+          for (let i = 0; i < allTrips.length; i++) {
+            const t = allTrips[i];
+            if (t.invoice_id) {
+              if (!tripsByInvId.has(t.invoice_id)) tripsByInvId.set(t.invoice_id, []);
+              tripsByInvId.get(t.invoice_id).push(t);
+            }
+            const noKey = t.direct_invoice_number || t.invoice_number;
+            if (noKey) {
+              if (!tripsByInvNo.has(noKey)) tripsByInvNo.set(noKey, []);
+              tripsByInvNo.get(noKey).push(t);
+            }
+          }
+
+          const seenInvIds = new Set();
+          const seenInvNos = new Set();
+          const invoices = data.map(inv => {
+            if (inv.id) seenInvIds.add(inv.id);
+            if (inv.invoice_number) seenInvNos.add(inv.invoice_number);
+            let linkedTrips = inv.trips && inv.trips.length > 0 ? inv.trips : null;
+            if (!linkedTrips) {
+              const byId = tripsByInvId.get(inv.id) || [];
+              const byNo = inv.invoice_number ? (tripsByInvNo.get(inv.invoice_number) || []) : [];
+              if (byId.length === 0) linkedTrips = byNo;
+              else if (byNo.length === 0) linkedTrips = byId;
+              else {
+                const seen = new Set(byId.map(x => x.id));
+                linkedTrips = [...byId, ...byNo.filter(x => !seen.has(x.id))];
+              }
+            }
+            return {
+              ...inv,
+              client: inv.client || inv.clients || null,
+              trips: linkedTrips
+            };
+          });
           const localStored = getLocalItem(STORAGE_KEYS.INVOICES, []) || [];
-          const localOnlyInvoices = localStored.filter(li => !invoices.some(si => si.id === li.id || (si.invoice_number && si.invoice_number === li.invoice_number)));
-          const combinedInvoices = [...invoices, ...localOnlyInvoices];
+          const localOnlyInvoices = localStored.filter(
+            li => !seenInvIds.has(li.id) && !(li.invoice_number && seenInvNos.has(li.invoice_number))
+          );
+          const combinedInvoices = localOnlyInvoices.length > 0 ? [...invoices, ...localOnlyInvoices] : invoices;
           setLocalItem(STORAGE_KEYS.INVOICES, combinedInvoices);
           return combinedInvoices;
         }
@@ -2108,15 +2186,40 @@ export const db = {
     const clients = getLocalItem(STORAGE_KEYS.CLIENTS, []);
     const trips = getLocalItem(STORAGE_KEYS.TRIPS, []);
     const vehicles = getLocalItem(STORAGE_KEYS.VEHICLES, []);
+    const clientMap = new Map(clients.map(c => [c.id, c]));
+    const vehicleMap = new Map(vehicles.map(v => [v.id, v]));
+    const tripsByInvId = new Map();
+    const tripsByInvNo = new Map();
+    for (let i = 0; i < trips.length; i++) {
+      const t = trips[i];
+      if (t.invoice_id) {
+        if (!tripsByInvId.has(t.invoice_id)) tripsByInvId.set(t.invoice_id, []);
+        tripsByInvId.get(t.invoice_id).push(t);
+      }
+      const noKey = t.direct_invoice_number || t.invoice_number;
+      if (noKey) {
+        if (!tripsByInvNo.has(noKey)) tripsByInvNo.set(noKey, []);
+        tripsByInvNo.get(noKey).push(t);
+      }
+    }
 
-    return invoices.map(inv => ({
-      ...inv,
-      client: inv.client || clients.find(c => c.id === inv.client_id) || null,
-      trips: (inv.trips && inv.trips.length > 0) ? inv.trips : trips.filter(t => t.invoice_id === inv.id || (inv.invoice_number && (t.direct_invoice_number === inv.invoice_number || t.invoice_number === inv.invoice_number))).map(t => ({
-        ...t,
-        vehicle: vehicles.find(v => v.id === t.vehicle_id) || null,
-      })),
-    }));
+    return invoices.map(inv => {
+      let linkedTrips = inv.trips && inv.trips.length > 0 ? inv.trips : null;
+      if (!linkedTrips) {
+        const byId = tripsByInvId.get(inv.id) || [];
+        const byNo = inv.invoice_number ? (tripsByInvNo.get(inv.invoice_number) || []) : [];
+        const merged = byId.length === 0 ? byNo : byNo.length === 0 ? byId : (() => {
+          const seen = new Set(byId.map(x => x.id));
+          return [...byId, ...byNo.filter(x => !seen.has(x.id))];
+        })();
+        linkedTrips = merged.map(t => ({ ...t, vehicle: vehicleMap.get(t.vehicle_id) || null }));
+      }
+      return {
+        ...inv,
+        client: inv.client || clientMap.get(inv.client_id) || null,
+        trips: linkedTrips,
+      };
+    });
   },
 
   async generateInvoice({ clientId, tripIds, invoiceNumber, invoiceDate, gstPercent = 5.0, notes = '', po_number = '', poNumber = '', company_gstin, company_name, reverse_charge = true }) {
