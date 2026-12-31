@@ -8,13 +8,13 @@ export default {
     extend: {
       colors: {
         brand: {
-          // Deep Forest Emerald — Sree Vasavi Transport Primary
-          navy: '#0c3b31',
-          'navy-dark': '#07261f',
-          'navy-light': '#14594a',
-          'navy-subtle': '#0f473b',
+          // Dynamic Firm Primary: Dark Blue (Sree Vasavi Transport) / Green (Sree Vasavi Logistics)
+          navy: 'rgb(var(--brand-navy) / <alpha-value>)',
+          'navy-dark': 'rgb(var(--brand-navy-dark) / <alpha-value>)',
+          'navy-light': 'rgb(var(--brand-navy-light) / <alpha-value>)',
+          'navy-subtle': 'rgb(var(--brand-navy-subtle) / <alpha-value>)',
           
-          // Warm Copper-Saffron — Sree Vasavi Transport Accent
+          // Warm Copper-Saffron — Accent
           gold: '#ea8c25',
           'gold-light': '#f5a64b',
           'gold-dark': '#b8560b',
@@ -24,7 +24,7 @@ export default {
           green: '#15803d',
           'green-dark': '#166534',
           'green-light': '#f0fdf4',
-          bg: '#F4F7F6',
+          bg: 'rgb(var(--brand-bg) / <alpha-value>)',
         }
       },
       fontFamily: {

@@ -79,30 +79,42 @@ export function BillsView({
   }, [clients, invoices]);
 
   const enriched = useMemo(() => {
-    return invoices.map((inv) => {
-      const clientObj = inv.client || clients.find((c) => c.id === inv.client_id) || null;
-      const linked = getLinkedTrips(inv);
-      const sub = Number(inv.sub_total || 0);
-      const gstPct = Number(inv.gst_percent ?? 5);
-      const gstAmt = Number(inv.gst_amount || 0);
-      const tdsPct = Number(inv.tds_percent || 0);
-      const tdsAmt = Number(inv.tds_amount || Math.round(((sub * tdsPct) / 100) * 100) / 100);
-      const net = Number(inv.net_amount ?? sub);
-      const rec = tdsStatusMap[inv.id] || { status: tdsAmt > 0 ? 'pending' : 'deducted' };
-      return {
-        ...inv,
-        displayClient: clientObj?.name || inv.client_name || 'Client',
-        clientObj,
-        linkedTrips: linked,
-        sub,
-        gstPct,
-        gstAmt,
-        tdsPct,
-        tdsAmt,
-        net,
-        tdsStatus: rec.status,
-      };
-    });
+    // Bills page shows only valid invoices (exclude empty / 0-value entries)
+    return invoices
+      .filter((inv) => {
+        const amt = Number(inv.net_amount ?? inv.sub_total ?? 0);
+        return Boolean(String(inv.invoice_number || '').trim()) && amt > 0;
+      })
+      .map((inv) => {
+        const clientObj = inv.client || clients.find((c) => c.id === inv.client_id) || null;
+        const linked = getLinkedTrips(inv);
+        const gstin = inv.company_gstin || '33GUPS2382N1ZF';
+        const isLogisticsInv = gstin === '33GWYPP4027A1ZD' || gstin === '33BDCPA8574M1ZD' || /logistics/i.test(inv.company_name || '');
+        const sub = Number(inv.sub_total || 0);
+        // Sree Vasavi Logistics: common 18% GST Forward Charge (no reverse charge)
+        const gstPct = isLogisticsInv ? 18 : Number(inv.gst_percent ?? 5);
+        const gstAmt = isLogisticsInv
+          ? Math.round(((sub * 18) / 100) * 100) / 100
+          : Number(inv.gst_amount || 0);
+        const tdsPct = Number(inv.tds_percent || 0);
+        const tdsAmt = Number(inv.tds_amount || Math.round(((sub * tdsPct) / 100) * 100) / 100);
+        const net = isLogisticsInv ? Math.round((sub + gstAmt) * 100) / 100 : Number(inv.net_amount ?? sub);
+        const rec = tdsStatusMap[inv.id] || { status: tdsAmt > 0 ? 'pending' : 'deducted' };
+        return {
+          ...inv,
+          reverse_charge: isLogisticsInv ? false : inv.reverse_charge,
+          displayClient: clientObj?.name || inv.client_name || 'Client',
+          clientObj,
+          linkedTrips: linked,
+          sub,
+          gstPct,
+          gstAmt,
+          tdsPct,
+          tdsAmt,
+          net,
+          tdsStatus: rec.status,
+        };
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoices, clients, trips, tdsStatusMap]);
 

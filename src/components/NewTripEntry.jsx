@@ -25,6 +25,24 @@ import {
 } from '../utils/validation';
 import logoImg from '../assets/logo.png';
 import { LRPrintModal } from './LRPrintModal';
+import { SearchableSelect } from './SearchableSelect';
+import { localModulesDb } from '../services/localModulesDb';
+
+const SAVED_LOCATIONS_KEY = 'svt_saved_locations_v1';
+
+const VEHICLE_TYPE_PRESETS = [
+  'PICKUP/DOST',
+  '14FT-LCV-4 MT',
+  '17FT',
+  '19FT-SA-IIMT',
+  '20FT',
+  '22FT-TB-10MT',
+  '24FT',
+  '32FT SXL',
+  '32FT MXL',
+  'Taurus 16MT',
+  'Trailer 40FT',
+];
 
 export function NewTripEntry({ 
   onBack, 
@@ -32,51 +50,93 @@ export function NewTripEntry({
   onNavigateToStatusBoard,
   clients = [], 
   vehicles = [], 
+  trips = [],
   onSaveTrip, 
   onQuickAddVehicle, 
   onQuickAddClient,
-  companySettings 
+  companySettings,
+  initialMode = 'lr',
 }) {
+  const [entryMode, setEntryMode] = useState(initialMode); // 'lr' | 'local'
   const [savedTripRecord, setSavedTripRecord] = useState(null);
+  const [duplicateLrModal, setDuplicateLrModal] = useState(null);
+  const [vehicleTypeDraft, setVehicleTypeDraft] = useState('');
+  const [vehicleTypeSavedMsg, setVehicleTypeSavedMsg] = useState('');
+  const [savedLocations, setSavedLocations] = useState(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SAVED_LOCATIONS_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
-  // Memoize dropdown <option> lists so typing never rebuilds 900+ DOM nodes per keystroke
-  const clientOptions = useMemo(
-    () => clients.map(c => (
-      <option key={c.id} value={c.id}>
-        {c.name} ({c.gstin || c.state})
-      </option>
-    )),
+  // Searchable option arrays (rendered via SearchableSelect — caps DOM to 30 items)
+  const clientSelectOptions = useMemo(
+    () => clients.map(c => ({
+      value: c.id,
+      label: c.name || 'Unnamed Client',
+      sublabel: [c.gstin, c.state].filter(Boolean).join(' • '),
+    })),
     [clients]
   );
 
-  const vehicleOptions = useMemo(
-    () => vehicles.map(v => (
-      <option key={v.id} value={v.id}>
-        {v.vehicle_number}
-      </option>
-    )),
+  const vehicleSelectOptions = useMemo(
+    () => vehicles.map(v => ({
+      value: v.id,
+      label: v.vehicle_number,
+      sublabel: v.vehicle_type || 'Standard',
+    })),
     [vehicles]
   );
+
+  const locationSelectOptions = useMemo(() => {
+    const set = new Set(savedLocations.map(s => String(s || '').trim()).filter(Boolean));
+    for (let i = 0; i < trips.length; i++) {
+      const t = trips[i];
+      if (t.from_location) set.add(String(t.from_location).trim());
+      if (t.to_location) set.add(String(t.to_location).trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b)).map(loc => ({ value: loc, label: loc }));
+  }, [savedLocations, trips]);
+
+  const handleSaveNewLocation = (locName) => {
+    const clean = String(locName || '').trim();
+    if (!clean) return;
+    setSavedLocations(prev => {
+      if (prev.some(l => l.toLowerCase() === clean.toLowerCase())) return prev;
+      const next = [clean, ...prev];
+      try {
+        localStorage.setItem(SAVED_LOCATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   const [showPostSaveModal, setShowPostSaveModal] = useState(false);
   const [showLRPrintModal, setShowLRPrintModal] = useState(false);
 
   const [formData, setFormData] = useState({
     load_id: '',
+    lorry_challan_number: '',
     loading_date: new Date().toISOString().split('T')[0],
     client_id: '',
     vehicle_id: '',
+    vehicle_type: '',
     from_location: '',
     to_location: '',
     consignor: '',
     consignee: '',
     invoice_no_ref: '',
     invoice_number: '',
+    invoice_date_ref: '',
     invoice_value: '',
     eway_bill_number: '',
     credit_bill_days: '',
     packages: '',
     description: '',
-    unit_type: 'MT', // 'MT' | 'fixed' | 'custom'
+    unit_type: 'fixed', // 'fixed' default per user requirement
     custom_unit: '',
     actual_weight: '',
     charged_weight: '',
@@ -378,8 +438,11 @@ export function NewTripEntry({
       invoice_value: '',
       packages: '',
       description: 'Commercial Heavy Cargo',
-      unit_type: 'MT',
+      unit_type: 'fixed',
       custom_unit: '',
+      lorry_challan_number: '',
+      vehicle_type: '',
+      invoice_date_ref: '',
       actual_weight: '',
       charged_weight: '',
       rate: '',
@@ -403,10 +466,32 @@ export function NewTripEntry({
     setErrorMsg('');
     setSuccessMsg('');
 
+    // Prevent duplicate LR numbers within the active operating firm (for Standard LR Entry)
+    const enteredLr = formData.load_id?.trim();
+    if (enteredLr && entryMode === 'lr') {
+      const normalized = enteredLr.toLowerCase();
+      const dup = trips.find(t =>
+        String(t.lr_number || '').trim().toLowerCase() === normalized ||
+        String(t.load_id || '').trim().toLowerCase() === normalized
+      );
+      if (dup) {
+        const msg = `LR Number "${enteredLr}" already exists for ${dup.client?.name || dup.consignor || 'another trip'} (${dup.loading_date || 'saved'}). Duplicate LR numbers are not allowed.`;
+        setErrorMsg(msg);
+        setDuplicateLrModal({
+          lrNumber: enteredLr,
+          existingTrip: dup,
+        });
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       // Auto-assign clean LR / Load ID if left empty
-      const cleanLoadId = formData.load_id?.trim() || `LR-${Math.floor(100000 + Math.random() * 900000)}`;
+      const cleanLoadId = enteredLr || `${entryMode === 'local' ? 'LOC' : 'LR'}-${Math.floor(100000 + Math.random() * 900000)}`;
+
+      if (formData.from_location?.trim()) handleSaveNewLocation(formData.from_location.trim());
+      if (formData.to_location?.trim()) handleSaveNewLocation(formData.to_location.trim());
 
       const finalPackages = formData.packages?.trim() 
         ? formData.packages.trim() 
@@ -414,10 +499,16 @@ export function NewTripEntry({
         ? `${formData.charged_weight} ${currentUnit}`
         : 'Commercial Cargo';
 
+      const selectedVehicle = vehicles.find(v => v.id === formData.vehicle_id);
+      const effectiveVehicleType = formData.vehicle_type?.trim() || vehicleTypeDraft?.trim() || selectedVehicle?.vehicle_type || '';
+
       const tripPayload = {
         ...formData,
         load_id: cleanLoadId,
         lr_number: cleanLoadId,
+        lorry_challan_number: formData.lorry_challan_number?.trim() || '',
+        vehicle_type: effectiveVehicleType,
+        trip_category: entryMode,
         packages: finalPackages,
         from_location: formData.from_location?.trim() || 'BANGALORE',
         to_location: formData.to_location?.trim() || 'DESTINATION',
@@ -427,10 +518,11 @@ export function NewTripEntry({
         vehicle_freight: vehicleAmt || 0,
         profit: liveProfit || 0,
         status: 'booked',
-        unit_type: formData.unit_type || 'MT',
+        unit_type: formData.unit_type || 'fixed',
         custom_unit: formData.custom_unit || '',
         invoice_no_ref: formData.invoice_number || formData.invoice_no_ref || '',
         invoice_number: formData.invoice_number || formData.invoice_no_ref || '',
+        invoice_date_ref: formData.invoice_date_ref || null,
         invoice_value: formData.invoice_value ? parseFloat(formData.invoice_value) : 0,
         eway_bill_number: formData.eway_bill_number?.trim() || '',
         credit_bill_days: formData.credit_bill_days ? parseInt(formData.credit_bill_days, 10) || 0 : 0,
@@ -445,11 +537,24 @@ export function NewTripEntry({
         ),
       };
 
-      const saved = await onSaveTrip(tripPayload);
-      const record = saved || tripPayload;
-      
-      setSavedTripRecord(record);
-      setSuccessMsg(`LR #${cleanLoadId} booked and saved successfully!`);
+      let saved;
+      if (entryMode === 'local') {
+        const selectedClientObj = clients.find(c => c.id === formData.client_id);
+        saved = localModulesDb.saveLocalTrip({
+          ...tripPayload,
+          trip_no: cleanLoadId,
+          trip_date: formData.loading_date,
+          client_name: selectedClientObj?.name || formData.consignor || 'Local Client',
+          vehicle_number: selectedVehicle?.vehicle_number || '',
+          company_gstin: companySettings?.gstin || '33GUPS2382N1ZF',
+        });
+        setSavedTripRecord(saved || tripPayload);
+        setSuccessMsg(`Local Trip #${cleanLoadId} saved to Local Trips!`);
+      } else {
+        saved = await onSaveTrip(tripPayload);
+        setSavedTripRecord(saved || tripPayload);
+        setSuccessMsg(`LR #${cleanLoadId} booked and saved successfully!`);
+      }
       setShowPostSaveModal(true);
     } catch (err) {
       console.error(err);
@@ -480,6 +585,32 @@ export function NewTripEntry({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {/* Simple One-Click Toggle Button: LR Entry <-> Local Trip */}
+          <div className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 shadow-inner">
+            <button
+              type="button"
+              onClick={() => setEntryMode('lr')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                entryMode === 'lr'
+                  ? 'bg-brand-navy text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              LR Entry
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode('local')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                entryMode === 'local'
+                  ? 'bg-brand-gold text-brand-navy shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Local Trip
+            </button>
+          </div>
+
           {onNavigate && (
             <button
               type="button"
@@ -487,14 +618,16 @@ export function NewTripEntry({
               className="inline-flex items-center space-x-1.5 text-xs font-bold text-brand-navy bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3.5 py-2 rounded-xl transition cursor-pointer"
             >
               <MapPin className="w-3.5 h-3.5 text-brand-gold-dark" />
-              <span>Go to Local Trips</span>
+              <span>View Local Trips</span>
             </button>
           )}
           <div className="text-left sm:text-right">
             <span className="text-[10px] font-black uppercase tracking-widest text-brand-gold-dark bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
-              LR Operations
+              {entryMode === 'local' ? 'Local Operations' : 'LR Operations'}
             </span>
-            <h2 className="text-base sm:text-lg font-black text-brand-navy font-display">New LR Entry</h2>
+            <h2 className="text-base sm:text-lg font-black text-brand-navy font-display">
+              {entryMode === 'local' ? 'New Local Trip Entry' : 'New LR Entry'}
+            </h2>
           </div>
         </div>
       </div>
@@ -534,16 +667,31 @@ export function NewTripEntry({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Load ID */}
+                {/* Load ID / LR No */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    LR NO <span className="text-[10px] text-slate-400 font-normal">(Auto-generated if blank)</span>
+                    {entryMode === 'local' ? 'Local Trip No' : 'LR NO'} <span className="text-[10px] text-slate-400 font-normal">(Auto-generated if blank)</span>
                   </label>
                   <input
                     type="text"
                     name="load_id"
-                    placeholder="e.g. LR-99214"
+                    placeholder={entryMode === 'local' ? 'e.g. LOC-1042' : 'e.g. LR-99214'}
                     value={formData.load_id}
+                    onChange={handleChange}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                  />
+                </div>
+
+                {/* Lorry Challan Number */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Lorry Challan No.
+                  </label>
+                  <input
+                    type="text"
+                    name="lorry_challan_number"
+                    placeholder="e.g. LC-2026-084"
+                    value={formData.lorry_challan_number}
                     onChange={handleChange}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
                   />
@@ -563,7 +711,7 @@ export function NewTripEntry({
                   />
                 </div>
 
-                {/* Client Dropdown + Quick Add */}
+                {/* Searchable Client Selector + Quick Add */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
@@ -576,49 +724,27 @@ export function NewTripEntry({
                       title="Add New Client"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>+ Add Client</span>
+                      <span>Add Client</span>
                     </button>
                   </div>
-                  <select
-                    name="client_id"
+                  <SearchableSelect
                     value={formData.client_id}
-                    onChange={(e) => {
-                      if (e.target.value === '__add_new__') {
-                        setShowClientModal(true);
-                        return;
-                      }
-                      const selectedId = e.target.value;
+                    options={clientSelectOptions}
+                    placeholder="Search client name or GSTIN..."
+                    addNewLabel="Add New Client"
+                    onAddNew={() => setShowClientModal(true)}
+                    onChange={(selectedId) => {
                       const selectedClient = clients.find(c => c.id === selectedId);
                       setFormData(prev => ({
                         ...prev,
                         client_id: selectedId,
-                        consignor: selectedClient ? selectedClient.name : ''
+                        consignor: selectedClient ? selectedClient.name : prev.consignor,
                       }));
                     }}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
-                  >
-                    <option value="">-- Select Client (Optional) --</option>
-                    <option value="__add_new__" className="font-bold text-emerald-700 bg-emerald-50">
-                      ➕ + Add New Client...
-                    </option>
-                    {clientOptions}
-                  </select>
-                  {clients.length === 0 && (
-                    <p className="text-[11px] text-amber-600 font-medium mt-1 flex items-center space-x-1">
-                      <span>⚠️ No clients registered. Click</span>
-                      <button
-                        type="button"
-                        onClick={() => setShowClientModal(true)}
-                        className="font-bold underline text-amber-800 hover:text-amber-900 cursor-pointer"
-                      >
-                        + Add Client
-                      </button>
-                      <span>to register one.</span>
-                    </p>
-                  )}
+                  />
                 </div>
 
-                {/* Vehicle Dropdown + Quick Add */}
+                {/* Searchable Vehicle Selector + Quick Add */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
@@ -627,21 +753,80 @@ export function NewTripEntry({
                     <button
                       type="button"
                       onClick={() => setShowVehicleModal(true)}
-                      className="text-xs text-brand-green hover:text-brand-green-dark font-bold flex items-center space-x-1"
+                      className="text-xs text-brand-green hover:text-brand-green-dark font-bold flex items-center space-x-1 cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add New</span>
                     </button>
                   </div>
-                  <select
-                    name="vehicle_id"
+                  <SearchableSelect
                     value={formData.vehicle_id}
-                    onChange={handleChange}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
-                  >
-                    <option value="">-- Select Vehicle (Optional) --</option>
-                    {vehicleOptions}
-                  </select>
+                    options={vehicleSelectOptions}
+                    placeholder="Search vehicle number..."
+                    addNewLabel="Add New Vehicle"
+                    onAddNew={() => setShowVehicleModal(true)}
+                    onChange={(selectedId) => {
+                      const veh = vehicles.find(v => v.id === selectedId);
+                      const vType = veh?.vehicle_type || '';
+                      setVehicleTypeDraft(vType);
+                      setVehicleTypeSavedMsg('');
+                      setFormData(prev => ({
+                        ...prev,
+                        vehicle_id: selectedId,
+                        vehicle_type: vType,
+                      }));
+                    }}
+                  />
+                </div>
+
+                {/* Vehicle Type + Direct Inline Editing */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Vehicle Type
+                    </label>
+                    {vehicleTypeSavedMsg && (
+                      <span className="text-[10px] font-bold text-emerald-700">{vehicleTypeSavedMsg}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      list="svt-vehicle-types"
+                      name="vehicle_type"
+                      placeholder="e.g. PICKUP/DOST, 20FT, 32FT"
+                      value={formData.vehicle_type || vehicleTypeDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setVehicleTypeDraft(val);
+                        setVehicleTypeSavedMsg('');
+                        setFormData(prev => ({ ...prev, vehicle_type: val }));
+                      }}
+                      className="flex-1 min-w-0 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                    />
+                    <datalist id="svt-vehicle-types">
+                      {VEHICLE_TYPE_PRESETS.map(tp => (
+                        <option key={tp} value={tp} />
+                      ))}
+                    </datalist>
+                    {formData.vehicle_id && onQuickAddVehicle && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const veh = vehicles.find(v => v.id === formData.vehicle_id);
+                          const nextType = (formData.vehicle_type || vehicleTypeDraft || '').trim();
+                          if (!veh || !nextType) return;
+                          await onQuickAddVehicle({ ...veh, vehicle_type: nextType });
+                          setVehicleTypeSavedMsg('Type Updated ✓');
+                          setTimeout(() => setVehicleTypeSavedMsg(''), 3000);
+                        }}
+                        className="px-3 py-2.5 rounded-xl bg-brand-navy hover:bg-brand-navy-light text-white text-xs font-bold shrink-0 cursor-pointer"
+                        title="Save updated type to Vehicle master"
+                      >
+                        Save
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -656,29 +841,33 @@ export function NewTripEntry({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    From Origin
+                    From Origin (Loading Point)
                   </label>
-                  <input
-                    type="text"
+                  <SearchableSelect
                     name="from_location"
-                    placeholder="e.g. BANGALORE, Jigani"
                     value={formData.from_location}
-                    onChange={handleChange}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                    options={locationSelectOptions}
+                    allowCustom={true}
+                    placeholder="Search or add loading point..."
+                    addNewLabel="Save Location"
+                    onAddNew={handleSaveNewLocation}
+                    onChange={(val) => setFormData(prev => ({ ...prev, from_location: val }))}
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    To Destination
+                    To Destination (Unloading Point)
                   </label>
-                  <input
-                    type="text"
+                  <SearchableSelect
                     name="to_location"
-                    placeholder="e.g. NELAMANGALA / SHIMOGA"
                     value={formData.to_location}
-                    onChange={handleChange}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                    options={locationSelectOptions}
+                    allowCustom={true}
+                    placeholder="Search or add unloading point..."
+                    addNewLabel="Save Location"
+                    onAddNew={handleSaveNewLocation}
+                    onChange={(val) => setFormData(prev => ({ ...prev, to_location: val }))}
                   />
                 </div>
 
@@ -731,12 +920,25 @@ export function NewTripEntry({
                   <input
                     type="text"
                     name="invoice_number"
-                    placeholder="e.g. INV-8821"
+                    placeholder="e.g. SP/281/26-27"
                     value={formData.invoice_number || formData.invoice_no_ref || ''}
                     onChange={(e) => {
                       const val = e.target.value;
                       setFormData(prev => ({ ...prev, invoice_number: val, invoice_no_ref: val }));
                     }}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Invoice Date
+                  </label>
+                  <input
+                    type="date"
+                    name="invoice_date_ref"
+                    value={formData.invoice_date_ref || ''}
+                    onChange={handleChange}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
                   />
                 </div>
@@ -1659,6 +1861,37 @@ export function NewTripEntry({
               >
                 <Plus className="w-4 h-4" />
                 <span>New LR Entry</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate LR Error Popup Modal */}
+      {duplicateLrModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-rose-200 space-y-4">
+            <div className="flex items-center space-x-3 text-rose-700">
+              <div className="p-2.5 rounded-2xl bg-rose-100">
+                <AlertCircle className="w-6 h-6 text-rose-600" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-rose-900 font-display">Duplicate LR Number Not Allowed</h3>
+                <p className="text-xs text-rose-700">LR #{duplicateLrModal.lrNumber} is already registered</p>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 text-xs text-slate-700 space-y-1">
+              <p><strong>Client:</strong> {duplicateLrModal.existingTrip?.client?.name || duplicateLrModal.existingTrip?.consignor || '—'}</p>
+              <p><strong>Date:</strong> {duplicateLrModal.existingTrip?.loading_date || '—'}</p>
+              <p><strong>Route:</strong> {duplicateLrModal.existingTrip?.from_location || '—'} → {duplicateLrModal.existingTrip?.to_location || '—'}</p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setDuplicateLrModal(null)}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                OK, Change LR Number
               </button>
             </div>
           </div>

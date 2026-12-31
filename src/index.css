@@ -3,12 +3,31 @@
 @tailwind utilities;
 
 @layer base {
+  /* Default Theme: Sree Vasavi Transport — Dark Blue */
+  :root,
+  [data-firm="transport"] {
+    --brand-navy: 15 45 94;          /* #0f2d5e */
+    --brand-navy-dark: 10 31 66;     /* #0a1f42 */
+    --brand-navy-light: 27 66 130;   /* #1b4282 */
+    --brand-navy-subtle: 21 56 112;  /* #153870 */
+    --brand-bg: 243 246 251;         /* #f3f6fb */
+  }
+
+  /* Logistics Theme: Sree Vasavi Logistics — Emerald Green */
+  [data-firm="logistics"] {
+    --brand-navy: 12 74 50;          /* #0c4a32 */
+    --brand-navy-dark: 7 46 31;      /* #072e1f */
+    --brand-navy-light: 20 107 73;   /* #146b49 */
+    --brand-navy-subtle: 16 90 61;   /* #105a3d */
+    --brand-bg: 242 248 245;         /* #f2f8f5 */
+  }
+
   html, body, #root {
     max-width: 100vw;
     overflow-x: clip;
   }
   body {
-    background-color: #F4F7F6;
+    background-color: rgb(var(--brand-bg));
     color: #1e293b;
     -webkit-font-smoothing: antialiased;
     -webkit-overflow-scrolling: touch;

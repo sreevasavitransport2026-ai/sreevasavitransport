@@ -264,6 +264,7 @@ function MainApp() {
   };
 
   useEffect(() => {
+    document.documentElement.dataset.firm = activeCompanyGstin === '33GWYPP4027A1ZD' ? 'logistics' : 'transport';
     loadAllData();
   }, [activeCompanyGstin]);
 
@@ -767,6 +768,7 @@ function MainApp() {
             onNavigateToStatusBoard={() => setCurrentView('status-board')}
             clients={accessibleClients}
             vehicles={accessibleVehicles}
+            trips={accessibleTrips}
             onSaveTrip={handleSaveTrip}
             onQuickAddVehicle={handleSaveVehicle}
             onQuickAddClient={handleSaveClient}

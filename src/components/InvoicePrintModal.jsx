@@ -16,16 +16,20 @@ import { numberToIndianWords } from '../utils/numberToWords';
 import logoImg from '../assets/logo.png';
 
 export const ALL_INVOICE_COLUMNS = [
-  { id: 'sno', label: 'S.No', default: true },
-  { id: 'date', label: 'Date', default: true },
-  { id: 'lr_no', label: 'LR No', default: true },
+  { id: 'sno', label: 'Sr. No.', default: true },
+  { id: 'from', label: 'Loading Point', default: true },
+  { id: 'to', label: 'Unloading Point', default: true },
+  { id: 'inv_no_ref', label: 'Invoice No', default: true },
+  { id: 'inv_date_ref', label: 'Invoice Date', default: true },
   { id: 'vehicle_no', label: 'Vehicle No', default: true },
-  { id: 'from', label: 'From', default: true },
-  { id: 'to', label: 'To', default: true },
+  { id: 'vehicle_type', label: 'Vehicle Type', default: true },
+  { id: 'date', label: 'Date', default: true },
+  { id: 'lr_no', label: 'L.R. No.', default: true },
+  { id: 'description', label: 'Description', default: true },
   { id: 'packages', label: 'Cargo / Pkgs', default: false },
-  { id: 'qty', label: 'Weight / Qty', default: true },
-  { id: 'rate', label: 'Rate', default: true },
-  { id: 'amount', label: 'Amount', default: true },
+  { id: 'qty', label: 'Weight / Qty', default: false },
+  { id: 'rate', label: 'Rate', default: false },
+  { id: 'amount', label: 'Amount', default: false },
   { id: 'other_charges', label: 'Other Charges', default: false },
   { id: 'total', label: 'Total', default: true },
 ];
@@ -86,11 +90,35 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
 
   if (!isOpen || !invoice) return null;
 
-  const subTotal = invoice.sub_total || resolvedTrips.reduce((acc, t) => acc + (parseFloat(t.freight_amount) || 0), 0);
-  const gstPercent = invoice.gst_percent || companySettings?.default_gst_percent || 5.00;
-  const gstAmount = invoice.gst_amount || (subTotal * gstPercent / 100);
-  const netAmount = invoice.net_amount || subTotal;
-  const words = numberToIndianWords(netAmount);
+  const activeGstin = invoice.company_gstin || companySettings?.gstin || '33GUPS2382N1ZF';
+  const isLogistics =
+    activeGstin === '33GWYPP4027A1ZD' ||
+    activeGstin === '33BDCPA8574M1ZD' ||
+    /logistics/i.test(companySettings?.company_name || '') ||
+    /logistics/i.test(invoice.company_name || '');
+
+  // Filter out 0-amount entries (keep non-zero trips only)
+  const visibleTrips = resolvedTrips.filter(t => (parseFloat(t.freight_amount) || 0) > 0);
+  const rowsToRender = visibleTrips.length > 0 ? visibleTrips : resolvedTrips;
+
+  const subTotal = Number(
+    invoice.sub_total || rowsToRender.reduce((acc, t) => acc + (parseFloat(t.freight_amount) || 0), 0)
+  );
+  // Sree Vasavi Logistics: ALWAYS 18% GST Forward Charge (CGST 9% + SGST 9%), NO Reverse Charge
+  const gstPercent = isLogistics ? 18.00 : Number(invoice.gst_percent ?? companySettings?.default_gst_percent ?? 5.00);
+  const cgstAmt = isLogistics ? Math.round((subTotal * 9 / 100) * 100) / 100 : 0;
+  const sgstAmt = isLogistics ? Math.round((subTotal * 9 / 100) * 100) / 100 : 0;
+  const gstAmount = isLogistics ? Math.round((cgstAmt + sgstAmt) * 100) / 100 : Math.round((subTotal * gstPercent / 100) * 100) / 100;
+  const grandTotal = isLogistics ? Math.round((subTotal + gstAmount) * 100) / 100 : subTotal;
+  const words = numberToIndianWords(grandTotal);
+
+  const jurisdictionText = companySettings?.jurisdiction_text || 'Subject to Hosur Jurisdiction';
+  const msmeNumber = companySettings?.msme_number || 'UDYAM-TN-11-0072630';
+  const websiteText = companySettings?.website || 'www.sreevasavilogistics.com';
+  const rtgsName = companySettings?.bank_account_name || companySettings?.company_name || (isLogistics ? 'SREE VASAVI LOGISTICS' : 'SREE VASAVI TRANSPORT (Regd.)');
+  const rtgsAccNo = companySettings?.bank_account_number || (isLogistics ? '478805000299' : '015605000035');
+  const rtgsAccType = companySettings?.bank_account_type || 'Current A/c';
+  const rtgsIfsc = companySettings?.bank_ifsc || (isLogistics ? 'ICIC0004788' : 'ICIC0000156');
 
   const toggleColumn = (colId) => {
     setSelectedColumns(prev => 
@@ -293,65 +321,69 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
               orientation === 'landscape' ? 'max-w-[297mm] min-w-[270mm]' : 'max-w-[210mm] min-w-[200mm]'
             }`}
           >
-            {/* Header Box with Official Logo */}
-            <div className="border border-slate-700 p-4 relative space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-300">
-                {/* TAX INVOICE Tag */}
-                <div className="border border-slate-700 px-3 py-1 font-black text-[11px] tracking-wider uppercase text-brand-navy">
-                  TAX INVOICE
-                </div>
-
-                {/* Right Tax IDs */}
-                <div className="text-right text-[10px] font-bold text-slate-800 space-y-0.5 shrink-0">
-                  <div>GST No. : <span className="font-mono text-brand-navy font-black">{companySettings?.gstin || '33GUPS2382N1ZF'}</span></div>
-                  <div>SAC Code : <span className="font-mono">{companySettings?.sac_code || '9965'}</span></div>
-                  <div>Branch State : {companySettings?.branch_state || 'TAMIL NADU'}</div>
-                  <div>PAN No. : <span className="font-mono">{companySettings?.pan || 'GLIPS2382N'}</span></div>
-                </div>
+            {/* Official Reference Header Box */}
+            <div className="border border-slate-700 overflow-hidden">
+              <div className="text-center text-[10px] font-bold text-slate-800 pt-1.5">
+                {jurisdictionText}
               </div>
 
-              {/* Logo & Company Identity Block */}
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 py-1 text-center">
+              <div className="flex items-center gap-3 px-4 py-2">
                 <img 
                   src={logoImg} 
-                  alt="Sree Vasavi Transport Logo" 
-                  className="h-16 w-auto object-contain shrink-0" 
+                  alt="Sree Vasavi Logo" 
+                  className="h-14 w-auto object-contain shrink-0" 
                 />
-                <div className="text-center">
-                  <h1 className="text-xl sm:text-2xl font-black text-brand-navy tracking-tight font-display">
-                    {companySettings?.company_name || 'Sree Vasavi Transport'}
+                <div className="flex-1 text-center">
+                  <h1 className="text-xl sm:text-2xl font-black text-brand-navy tracking-tight uppercase font-display">
+                    {companySettings?.company_name || (isLogistics ? 'SREE VASAVI LOGISTICS' : 'SREE VASAVI TRANSPORT (Regd.)')}
                   </h1>
-                  <p className="text-[10px] text-slate-700 font-medium max-w-md mx-auto mt-0.5 leading-snug">
-                    Address: {companySettings?.address || '1, Sree Vasavi Arcade, Beside Income Tax Office, Near Old Bus Stand, Annamalai Nagar, Hosur, Tamil Nadu 635109'}
+                  <p className="text-[9.5px] text-slate-700 font-medium leading-snug">
+                    {companySettings?.address || '1st Floor, Sree Vasavi Arcade, NH-7, Above ICICI Bank, Maruthi Nagar, Hosur-635109'}
                   </p>
-                  <p className="text-[10px] text-slate-600 mt-0.5">
-                    Email: <span className="font-semibold">{companySettings?.email}</span> &nbsp;|&nbsp; Phone: <span className="font-semibold">{companySettings?.phone}</span>
-                  </p>
+                  <div className="flex flex-wrap justify-center gap-x-4 text-[9.5px] text-slate-800 font-semibold mt-0.5">
+                    <span>GST No : <strong className="font-mono">{activeGstin}</strong></span>
+                    <span>PAN No : <strong className="font-mono">{companySettings?.pan || (isLogistics ? 'BDCPA8574M' : 'GLIPS2382N')}</strong></span>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-x-4 text-[9.5px] text-slate-800 font-semibold">
+                    <span>E-Mail : {companySettings?.email || (isLogistics ? 'sreevasavilogistics@gmail.com' : 'sreevasavitransporthosur@gmail.com')}</span>
+                    <span>Website : {websiteText}</span>
+                  </div>
                 </div>
               </div>
 
-              {/* Bill To & Invoice Info Box with PO Number Support */}
-              <div className="border-t border-slate-400 pt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <p className="font-bold text-[11px] text-slate-900">To,</p>
-                  <p className="font-extrabold text-[12px] text-brand-navy">{client?.name || 'Ashirvad Pipes Pvt Ltd'}</p>
-                  <p className="text-[10px] text-slate-600 mt-0.5 leading-tight">{client?.address}</p>
-                  <p className="text-[10px] font-bold text-slate-900 mt-1">
-                    GSTIN : <span className="font-mono">{client?.gstin || '-'}</span> &nbsp;|&nbsp; PAN : <span className="font-mono">{client?.pan || '-'}</span> &nbsp;|&nbsp; State : {client?.state || '-'}
+              {/* MSME Strip */}
+              <div className="border-t border-b border-slate-700 bg-slate-50 text-center py-0.5 text-[10px] font-black tracking-wide text-slate-900">
+                MSME : {msmeNumber}
+              </div>
+
+              {/* Document Title Strip */}
+              <div className="border-b border-slate-700 text-center py-1 text-xs font-black tracking-wide text-brand-navy uppercase">
+                {isLogistics ? 'Tax Invoice' : 'Bill Of Supply'}
+              </div>
+
+              {/* Bill To & Invoice Info Box */}
+              <div className="grid grid-cols-1 sm:grid-cols-12">
+                <div className="sm:col-span-7 p-2.5 sm:border-r border-slate-700 text-[10px] space-y-0.5">
+                  <p className="font-bold text-slate-900">To :</p>
+                  <p className="font-black text-[11px] text-brand-navy">M/s. : {client?.name || invoice.client_name || 'Client'}</p>
+                  {client?.address && <p className="text-slate-700 leading-tight">{client.address}</p>}
+                  <p className="font-bold text-slate-900 pt-0.5">
+                    GSTIN : <span className="font-mono">{client?.gstin || '-'}</span>
                   </p>
                 </div>
 
-                <div className="text-right sm:border-l sm:border-slate-300 sm:pl-4 flex flex-col justify-between">
-                  <div className="space-y-1">
-                    <p className="text-sm font-black text-brand-navy">
-                      Invoice No. : <span className="font-mono font-black text-brand-navy">{invoice.invoice_number}</span>
-                    </p>
-                    <p className="text-xs font-bold text-slate-700">
-                      Date : <span className="font-mono">{invoice.invoice_date}</span>
-                    </p>
-                    <p className="text-xs font-bold text-slate-800">
-                      PO No. : <span className="font-mono font-black text-brand-navy">{invoice.po_number || invoice.poNumber || (resolvedTrips && resolvedTrips[0]?.po_number) || '—'}</span>
-                    </p>
+                <div className="sm:col-span-5 text-[10px] divide-y divide-slate-400">
+                  <div className="flex justify-between px-2.5 py-1">
+                    <span className="font-bold text-slate-700">Invoice No</span>
+                    <span className="font-mono font-black text-brand-navy">{invoice.invoice_number}</span>
+                  </div>
+                  <div className="flex justify-between px-2.5 py-1">
+                    <span className="font-bold text-slate-700">Invoice Date</span>
+                    <span className="font-mono font-bold text-slate-900">{invoice.invoice_date || '-'}</span>
+                  </div>
+                  <div className="flex justify-between px-2.5 py-1">
+                    <span className="font-bold text-slate-700">GST(HSN/SAC Code)</span>
+                    <span className="font-mono font-bold text-slate-900">{companySettings?.sac_code || '996511'}</span>
                   </div>
                 </div>
               </div>
@@ -368,45 +400,57 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
                 <thead className="bg-slate-100 border-b border-slate-700 font-bold text-slate-900 text-center uppercase tracking-wider text-[9.5px]">
                   <tr>
                     {selectedColumns.includes('sno') && (
-                      <th className="border-r border-slate-700 py-2 px-1.5 w-9 text-center">SNO</th>
-                    )}
-                    {selectedColumns.includes('date') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-center w-20">DATE</th>
-                    )}
-                    {selectedColumns.includes('lr_no') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-center w-20">LRNO</th>
-                    )}
-                    {selectedColumns.includes('vehicle_no') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-center w-24">VEHICLE NO</th>
+                      <th className="border-r border-slate-700 py-2 px-1.5 w-9 text-center">Sr. No.</th>
                     )}
                     {selectedColumns.includes('from') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-left">FROM</th>
+                      <th className="border-r border-slate-700 py-2 px-2 text-left">Loading Point</th>
                     )}
                     {selectedColumns.includes('to') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-left">TO</th>
+                      <th className="border-r border-slate-700 py-2 px-2 text-left">Unloading Point</th>
+                    )}
+                    {selectedColumns.includes('inv_no_ref') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-center">Invoice No</th>
+                    )}
+                    {selectedColumns.includes('inv_date_ref') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-center">Invoice Date</th>
+                    )}
+                    {selectedColumns.includes('vehicle_no') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-center w-24">Vehicle No</th>
+                    )}
+                    {selectedColumns.includes('vehicle_type') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-center">Vehicle Type</th>
+                    )}
+                    {selectedColumns.includes('date') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-center w-20">Date</th>
+                    )}
+                    {selectedColumns.includes('lr_no') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-center w-20">L.R. No.</th>
+                    )}
+                    {selectedColumns.includes('description') && (
+                      <th className="border-r border-slate-700 py-2 px-2 text-left">Description</th>
                     )}
                     {selectedColumns.includes('packages') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-left w-28">CARGO / PKGS</th>
+                      <th className="border-r border-slate-700 py-2 px-2 text-left w-28">Cargo / Pkgs</th>
                     )}
                     {selectedColumns.includes('qty') && (
                       <th className="border-r border-slate-700 py-2 px-2 text-center w-22">{qtyHeaderLabel}</th>
                     )}
                     {selectedColumns.includes('rate') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-right w-20">RATE</th>
+                      <th className="border-r border-slate-700 py-2 px-2 text-right w-20">Rate</th>
                     )}
                     {selectedColumns.includes('amount') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-right w-22">AMOUNT</th>
+                      <th className="border-r border-slate-700 py-2 px-2 text-right w-22">Amount</th>
                     )}
                     {selectedColumns.includes('other_charges') && (
-                      <th className="border-r border-slate-700 py-2 px-2 text-right w-22">OTHER CHGS</th>
+                      <th className="border-r border-slate-700 py-2 px-2 text-right w-22">Other Chgs</th>
                     )}
                     {selectedColumns.includes('total') && (
-                      <th className="py-2 px-2.5 text-right w-24">TOTAL</th>
+                      <th className="py-2 px-2.5 text-right w-24">Total</th>
                     )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-300">
-                  {resolvedTrips.map((t, idx) => {
+                  {rowsToRender.map((t, idx) => {
                     const charged = parseFloat(t.charged_weight || t.tons || t.quantity) || 0;
                     const rate = parseFloat(t.rate || t.freight_rate) || 0;
                     const totalFreight = parseFloat(t.freight_amount) || 0;
@@ -453,10 +497,30 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
                     }
                     const cleanVehNo = (rawVehNo || '-').replace(/\s*\(.*?\)/g, '');
 
+                    const descText = (t.remarks || t.description || (isFixedUnit ? 'FIXED FREIGHT' : 'FREIGHT CHARGES')).toUpperCase();
+                    const vehTypeText = t.vehicle_type || t.vehicle?.vehicle_type || '-';
                     return (
                       <tr key={t.id || idx} className="hover:bg-slate-50/50">
                         {selectedColumns.includes('sno') && (
                           <td className="border-r border-slate-700 py-1.5 px-1.5 text-center font-bold text-slate-700">{idx + 1}</td>
+                        )}
+                        {selectedColumns.includes('from') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 font-medium uppercase text-slate-700">{t.from_location || 'HOSUR'}</td>
+                        )}
+                        {selectedColumns.includes('to') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 font-bold uppercase text-slate-900">{t.to_location || '-'}</td>
+                        )}
+                        {selectedColumns.includes('inv_no_ref') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 text-center font-mono text-slate-800">{t.invoice_no_ref || t.invoice_number || '-'}</td>
+                        )}
+                        {selectedColumns.includes('inv_date_ref') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 text-center font-mono whitespace-nowrap text-slate-800">{t.invoice_date_ref || '-'}</td>
+                        )}
+                        {selectedColumns.includes('vehicle_no') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 text-center font-mono font-bold text-slate-800">{cleanVehNo}</td>
+                        )}
+                        {selectedColumns.includes('vehicle_type') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 text-center font-semibold uppercase text-slate-700">{vehTypeText}</td>
                         )}
                         {selectedColumns.includes('date') && (
                           <td className="border-r border-slate-700 py-1.5 px-2 text-center font-mono whitespace-nowrap text-slate-800">{t.loading_date || '-'}</td>
@@ -464,14 +528,8 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
                         {selectedColumns.includes('lr_no') && (
                           <td className="border-r border-slate-700 py-1.5 px-2 text-center font-mono font-black text-brand-navy">{t.lr_number || t.load_id || '-'}</td>
                         )}
-                        {selectedColumns.includes('vehicle_no') && (
-                          <td className="border-r border-slate-700 py-1.5 px-2 text-center font-mono font-bold text-slate-800">{cleanVehNo}</td>
-                        )}
-                        {selectedColumns.includes('from') && (
-                          <td className="border-r border-slate-700 py-1.5 px-2 font-medium uppercase text-slate-700">{t.from_location || 'BANGALORE'}</td>
-                        )}
-                        {selectedColumns.includes('to') && (
-                          <td className="border-r border-slate-700 py-1.5 px-2 font-bold uppercase text-slate-900">{t.to_location || '-'}</td>
+                        {selectedColumns.includes('description') && (
+                          <td className="border-r border-slate-700 py-1.5 px-2 font-medium uppercase text-slate-800">{descText}</td>
                         )}
                         {selectedColumns.includes('packages') && (
                           <td className="border-r border-slate-700 py-1.5 px-2 text-slate-700">{t.packages || t.description || '-'}</td>
@@ -508,76 +566,60 @@ export function InvoicePrintModal({ isOpen, onClose, invoice, client, trips = []
               </table>
             </div>
 
-            {/* Total Section */}
-            <div className="border border-slate-700 bg-slate-50 p-3 space-y-1">
-              <div className="flex justify-between items-center text-xs font-black text-brand-navy">
-                <span className="uppercase tracking-wider">Sub Total Freight ({resolvedTrips.length} Consignment{resolvedTrips.length !== 1 ? 's' : ''}):</span>
-                <span className="font-mono text-sm">₹{Number(subTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+            {/* Total & Tax Summary Section (Forward 18% GST for Logistics / Reverse Charge for Transport) */}
+            <div className="border border-slate-700 grid grid-cols-1 sm:grid-cols-12 text-[10.5px]">
+              <div className="sm:col-span-7 sm:border-r border-slate-700 flex flex-col">
+                <div className="bg-slate-100 border-b border-slate-700 text-center font-black py-1 px-2 text-slate-900">
+                  Total Invoice amount in words
+                </div>
+                <div className="p-2.5 flex-1 flex items-center justify-center text-center font-bold text-slate-800">
+                  {words}
+                </div>
               </div>
-              <div className="text-[10px] text-slate-600 font-semibold pt-1 border-t border-slate-200">
-                <strong>Amount in Words:</strong> {words}
+              <div className="sm:col-span-5 divide-y divide-slate-400">
+                <div className="flex justify-between px-3 py-1 font-black text-slate-900 bg-slate-50">
+                  <span>Total Amount</span>
+                  <span className="font-mono">₹{Number(subTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
+                {isLogistics ? (
+                  <>
+                    <div className="flex justify-between px-3 py-1 font-bold text-slate-800">
+                      <span>CGST 9%</span>
+                      <span className="font-mono">₹{cgstAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between px-3 py-1 font-bold text-slate-800">
+                      <span>SGST 9%</span>
+                      <span className="font-mono">₹{sgstAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between px-3 py-1.5 font-black text-brand-navy bg-slate-100 text-xs">
+                      <span>Grand Total</span>
+                      <span className="font-mono">₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="p-2 text-center font-bold text-slate-800 text-[10px]">
+                    Transportation GST on Reverse Charge, Payable<br />by Consignee (or) Consignor.
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Reverse Charge / RCM Notice */}
-            {(invoice.reverse_charge !== false) && (
-              <div className="border border-slate-700 grid grid-cols-2 text-[10px] font-bold bg-white p-2">
-                <div>
-                  GST is payable on Reverse Charge: <span className="text-emerald-700 font-extrabold">Yes (RCM)</span>
-                </div>
-                <div className="text-right">
-                  GST 5% Subject to Reverse Charge : <span className="font-mono font-bold">₹{Number(gstAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                </div>
+            {/* Official RTGS Details / Bill Received / Authorised Signatory Block */}
+            <div className="border border-slate-700 grid grid-cols-3 break-inside-avoid text-[10px]">
+              <div className="p-3 border-r border-slate-700 space-y-0.5">
+                <p className="font-black text-slate-900 mb-1">RTGS Details :</p>
+                <p className="font-bold text-slate-800 uppercase">{rtgsName}</p>
+                <p className="font-mono font-bold text-slate-900">{rtgsAccNo} ({rtgsAccType})</p>
+                <p className="font-mono font-bold text-slate-900">IFSC : {rtgsIfsc}</p>
               </div>
-            )}
-
-            {/* Terms and Conditions */}
-            <div className="space-y-1 text-[9.5px] text-slate-700 border-t border-slate-300 pt-3">
-              <p className="font-bold text-slate-900">Terms and Conditions :</p>
-              <p>(1) All disputes are subject to Hosur jurisdiction only.</p>
-              <p>(2) Payment should be made by Cheque / NEFT / RTGS in favor of {companySettings?.company_name || 'Sree Vasavi Transport'}.</p>
-            </div>
-
-            {/* Official Signature & Seal Block */}
-            <div className="mt-4 pt-3 border-t-2 border-slate-700 break-inside-avoid">
-              <div className="grid grid-cols-3 gap-6 pt-1">
-                <div className="flex flex-col justify-between h-32 border border-slate-300 rounded-xl p-3 bg-slate-50/40">
-                  <span className="text-[10px] font-extrabold uppercase text-slate-500 tracking-wider">
-                    Consignee / Receiver
-                  </span>
-                  <div className="text-center">
-                    <div className="border-t border-dashed border-slate-400 pt-1">
-                      <p className="text-[11px] font-bold text-slate-800">Receiver's Signature & Stamp</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between h-32 border border-slate-300 rounded-xl p-3 bg-slate-50/40">
-                  <span className="text-[10px] font-extrabold uppercase text-slate-500 tracking-wider">
-                    Verification
-                  </span>
-                  <div className="text-center">
-                    <div className="border-t border-dashed border-slate-400 pt-1">
-                      <p className="text-[11px] font-bold text-slate-800">Prepared & Checked By</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between h-32 border border-slate-300 rounded-xl p-3 bg-slate-50/40">
-                  <div className="text-right">
-                    <span className="text-[10px] font-extrabold uppercase text-slate-500 tracking-wider block">
-                      Issuing Transport Agency
-                    </span>
-                    <span className="text-xs font-black text-brand-navy tracking-wide">
-                      For {companySettings?.company_name || 'SREE VASAVI TRANSPORT'}
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <div className="border-t border-dashed border-slate-400 pt-1">
-                      <p className="text-[11px] font-black text-slate-900">Authorised Signatory</p>
-                    </div>
-                  </div>
-                </div>
+              <div className="p-3 border-r border-slate-700 flex flex-col justify-end items-center text-center min-h-[100px]">
+                <p className="font-bold text-slate-800">Bill Received (Seal &amp; Sign)</p>
+              </div>
+              <div className="p-3 flex flex-col justify-between text-right min-h-[100px]">
+                <p className="font-black text-slate-900 uppercase">
+                  For, {companySettings?.company_name || (isLogistics ? 'SREE VASAVI LOGISTICS' : 'SREE VASAVI TRANSPORT (Regd.)')}
+                </p>
+                <p className="font-bold text-slate-800">Authorised Signatory</p>
               </div>
             </div>
           </div>

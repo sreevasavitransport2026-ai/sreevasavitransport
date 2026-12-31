@@ -279,6 +279,97 @@ export function SettingsView({ onBack, settings, onSaveSettings, currentUser, on
           </div>
         </div>
 
+        {/* Invoice Display & RTGS Payment Details */}
+        <div className="bg-white rounded-2xl p-6 shadow-soft border border-slate-200/80 space-y-4">
+          <div className="flex items-center space-x-2 pb-3 border-b border-slate-100 text-brand-navy font-bold text-sm">
+            <Building2 className="w-4 h-4 text-brand-navy" />
+            <span>Invoice Header, MSME, Website & RTGS Payment Details</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Jurisdiction Text</label>
+              <input
+                type="text"
+                name="jurisdiction_text"
+                placeholder="Subject to Hosur Jurisdiction"
+                value={formData.jurisdiction_text ?? 'Subject to Hosur Jurisdiction'}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">MSME / UDYAM Number</label>
+              <input
+                type="text"
+                name="msme_number"
+                placeholder="UDYAM-TN-11-0072630"
+                value={formData.msme_number ?? 'UDYAM-TN-11-0072630'}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Company Website</label>
+              <input
+                type="text"
+                name="website"
+                placeholder="www.sreevasavilogistics.com"
+                value={formData.website ?? 'www.sreevasavilogistics.com'}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Account Holder Name</label>
+              <input
+                type="text"
+                name="bank_account_name"
+                placeholder={formData.company_name || 'SREE VASAVI TRANSPORT (Regd.)'}
+                value={formData.bank_account_name || ''}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Bank Account Number</label>
+              <input
+                type="text"
+                name="bank_account_number"
+                placeholder="e.g. 015605000035"
+                value={formData.bank_account_number || ''}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Account Type</label>
+              <input
+                type="text"
+                name="bank_account_type"
+                placeholder="Current A/c"
+                value={formData.bank_account_type || 'Current A/c'}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">IFSC Code</label>
+              <input
+                type="text"
+                name="bank_ifsc"
+                placeholder="e.g. ICIC0000156"
+                value={formData.bank_ifsc || ''}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold uppercase"
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Admin Access: User Management Shortcut */}
         {currentUser?.role === 'admin' && onNavigateToUsers && (
           <div className="bg-gradient-to-r from-indigo-50/70 to-blue-50/50 rounded-2xl p-6 shadow-soft border border-indigo-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
