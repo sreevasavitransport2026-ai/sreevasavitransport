@@ -43,13 +43,18 @@ export function PaymentsView({
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 30;
 
-  // Pre-index payments and clients into O(1) Maps so slow PCs never freeze on 3,000+ trips
-  const { paymentsByTripId, paymentsByLoadId, clientMap } = useMemo(() => {
+  // Pre-index payments, clients, and trips into O(1) Maps for fast invoice-wise payment view
+  const { paymentsByTripId, paymentsByLoadId, paymentsByInvoiceId, clientMap } = useMemo(() => {
     const byTripId = new Map();
     const byLoadId = new Map();
+    const byInvoiceId = new Map();
     const list = payments || [];
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
+      if (p.invoice_id) {
+        if (!byInvoiceId.has(p.invoice_id)) byInvoiceId.set(p.invoice_id, []);
+        byInvoiceId.get(p.invoice_id).push(p);
+      }
       if (p.trip_id) {
         if (!byTripId.has(p.trip_id)) byTripId.set(p.trip_id, []);
         byTripId.get(p.trip_id).push(p);
@@ -66,97 +71,153 @@ export function PaymentsView({
       const c = cList[i];
       if (c && c.id) cMap.set(c.id, c);
     }
-    return { paymentsByTripId: byTripId, paymentsByLoadId: byLoadId, clientMap: cMap };
+    return { paymentsByTripId: byTripId, paymentsByLoadId: byLoadId, paymentsByInvoiceId: byInvoiceId, clientMap: cMap };
   }, [payments, clients]);
 
-  const getIndexedTripPayments = (tripId, loadId) => {
-    const byId = tripId ? (paymentsByTripId.get(tripId) || []) : [];
-    const byLoad = loadId !== undefined && loadId !== null && loadId !== "" ? (paymentsByLoadId.get(String(loadId)) || []) : [];
-    if (byId.length === 0) return byLoad;
-    if (byLoad.length === 0) return byId;
-    const seen = new Set(byId.map(x => x.id));
-    return [...byId, ...byLoad.filter(x => !seen.has(x.id))];
+  const getIndexedTripPayments = (tripId, loadId, invoiceId = null, linkedTrips = []) => {
+    const seen = new Set();
+    const out = [];
+    const pushAll = (arr) => {
+      if (!arr) return;
+      for (let i = 0; i < arr.length; i++) {
+        const p = arr[i];
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          out.push(p);
+        }
+      }
+    };
+    if (invoiceId) pushAll(paymentsByInvoiceId.get(invoiceId));
+    if (tripId) pushAll(paymentsByTripId.get(tripId));
+    if (loadId !== undefined && loadId !== null && loadId !== "") pushAll(paymentsByLoadId.get(String(loadId)));
+    if (Array.isArray(linkedTrips)) {
+      for (let i = 0; i < linkedTrips.length; i++) {
+        const lt = linkedTrips[i];
+        if (lt.id) pushAll(paymentsByTripId.get(lt.id));
+        if (lt.load_id) pushAll(paymentsByLoadId.get(String(lt.load_id)));
+      }
+    }
+    return out;
   };
 
-  // Helper to retrieve all payments for a specific trip (O(1) lookup)
+  // Helper to retrieve all payments for a specific invoice (O(1) lookup)
   const getTripPayments = (trip) => {
     if (!trip) return [];
-    const matched = getIndexedTripPayments(trip.id, trip.load_id);
+    const matched = getIndexedTripPayments(trip.trip_id || trip.id, trip.load_id, trip.invoice_id || trip.id, trip.linkedTrips);
 
     if (matched.length > 0) return matched;
 
-    // Fallback synthesis ONLY if trip actually has a recorded positive paid amount
     if ((trip.totalPaidAmount || 0) > 0) {
       return [
         {
           id: "synth-" + trip.id,
+          invoice_id: trip.invoice_id || trip.id,
           trip_id: trip.id,
           load_id: trip.load_id,
           payment_type: trip.status === "full_payment" ? "full_payment" : (trip.status === "half_payment" ? "half_payment" : "advance"),
           payment_date: trip.loading_date || new Date().toISOString().split("T")[0],
           payment_mode: trip.payment_mode || "online",
           amount: trip.totalPaidAmount,
-          utr_number: trip.utr_number || ("2609" + String(trip.load_id || "101").replace(/\D/g, "").padStart(8, "0")).slice(0, 12),
+          utr_number: trip.utr_number || "RECORDED",
           payer_name: trip.clientName || trip.consignor || "Sree Vasavi Client Desk",
-          notes: "Recorded transaction for Load #" + trip.load_id
+          notes: "Recorded payment for Invoice #" + (trip.invoice_number || trip.load_id)
         }
       ];
     }
     return [];
   };
 
+  // STRICTLY INVOICE-WISE: 1 row per real Invoice (> ₹0), hiding unbilled ₹0 LR spam
   const tripsWithPayments = useMemo(() => {
-    return trips.map(t => {
-      const freight = parseFloat(t.freight_amount) || 0;
-      const tripPaymentsList = getIndexedTripPayments(t.id, t.load_id);
+    const tripsByInvId = new Map();
+    const tripsByInvNo = new Map();
+    for (let i = 0; i < trips.length; i++) {
+      const t = trips[i];
+      if (t.invoice_id) {
+        if (!tripsByInvId.has(t.invoice_id)) tripsByInvId.set(t.invoice_id, []);
+        tripsByInvId.get(t.invoice_id).push(t);
+      }
+      const invKey = String(t.direct_invoice_number || t.invoice_number || "").trim().toLowerCase();
+      if (invKey) {
+        if (!tripsByInvNo.has(invKey)) tripsByInvNo.set(invKey, []);
+        tripsByInvNo.get(invKey).push(t);
+      }
+    }
 
+    const rows = [];
+    const invList = invoices || [];
+    for (let i = 0; i < invList.length; i++) {
+      const inv = invList[i];
+      const invNum = String(inv.invoice_number || "").trim();
+      if (!invNum) continue;
+      const billed = parseFloat(inv.net_amount ?? inv.sub_total ?? 0) || 0;
+      if (billed <= 0) continue;
+
+      const byId = tripsByInvId.get(inv.id) || [];
+      const byNo = tripsByInvNo.get(invNum.toLowerCase()) || [];
+      const linked = Array.isArray(inv.trips) && inv.trips.length > 0
+        ? inv.trips
+        : (byId.length > 0 ? byId : byNo);
+
+      const invPayments = getIndexedTripPayments(null, null, inv.id, linked);
       let paymentsTotal = 0;
       let hasAdvRec = false;
       let hasHalfRec = false;
-      for (let i = 0; i < tripPaymentsList.length; i++) {
-        const p = tripPaymentsList[i];
+      for (let j = 0; j < invPayments.length; j++) {
+        const p = invPayments[j];
         paymentsTotal += parseFloat(p.amount) || 0;
         if (p.payment_type === "advance") hasAdvRec = true;
         else if (p.payment_type === "half_payment") hasHalfRec = true;
       }
-      const dbTotalPaid = parseFloat(t.total_paid_amount) || 0;
-      const dbAdvancePaid = parseFloat(t.advance_paid) || 0;
 
-      // Total paid is strictly based on recorded payments or explicit non-zero DB paid amounts
-      const totalPaid = paymentsTotal > 0 
-        ? paymentsTotal 
-        : Math.max(dbTotalPaid, dbAdvancePaid);
+      const tripsPaidSum = linked.reduce((s, lt) => s + (parseFloat(lt.total_paid_amount) || 0), 0);
+      const totalPaid = paymentsTotal > 0 ? paymentsTotal : tripsPaidSum;
+      const balance = Math.max(0, billed - totalPaid);
 
-      // Balance is strictly freight - totalPaid (if unpaid, balance is full freight)
-      const balance = Math.max(0, freight - totalPaid);
-
-      const hasAdvancePayment = hasAdvRec || dbAdvancePaid > 0 || (totalPaid > 0 && totalPaid < freight * 0.45);
-      const hasHalfPayment = hasHalfRec || (totalPaid >= freight * 0.45 && totalPaid < freight);
+      const hasAdvancePayment = hasAdvRec || (totalPaid > 0 && totalPaid < billed * 0.45);
+      const hasHalfPayment = hasHalfRec || (totalPaid >= billed * 0.45 && totalPaid < billed);
 
       let computedStatus = "pending";
-      if (freight > 0 && totalPaid >= freight) {
-        computedStatus = "full_payment";
-      } else if (hasHalfPayment || (totalPaid >= freight * 0.45 && totalPaid < freight)) {
-        computedStatus = "half_payment";
-      } else if (hasAdvancePayment || (totalPaid > 0 && totalPaid < freight * 0.45)) {
-        computedStatus = "advance";
-      } else {
-        computedStatus = "pending";
-      }
+      if (totalPaid >= billed) computedStatus = "full_payment";
+      else if (hasHalfPayment) computedStatus = "half_payment";
+      else if (hasAdvancePayment) computedStatus = "advance";
 
-      const client = clientMap.get(t.client_id);
-      return { 
-        ...t, 
-        freightAmount: freight, 
-        totalPaidAmount: totalPaid, 
-        balanceAmount: balance, 
-        status: computedStatus, 
+      const firstTrip = linked[0] || {};
+      const client = inv.client || clientMap.get(inv.client_id);
+
+      rows.push({
+        id: inv.id,
+        invoice_id: inv.id,
+        trip_id: firstTrip.id || null,
+        invoice_number: invNum,
+        generated_invoice_number: invNum,
+        direct_invoice_number: invNum,
+        load_id: firstTrip.load_id || invNum,
+        lr_number: linked.map(lt => lt.lr_number || lt.load_id).filter(Boolean).join(", "),
+        loading_date: inv.invoice_date || firstTrip.loading_date || "",
+        client_id: inv.client_id,
+        company_gstin: inv.company_gstin || "33GUPS2382N1ZF",
+        from_location: firstTrip.from_location || (linked.length > 1 ? `${linked.length} LRs` : "—"),
+        to_location: firstTrip.to_location || (linked.length > 1 ? "Consolidated Bill" : "—"),
+        consignee: linked.length > 1 ? `${linked.length} linked LRs` : (firstTrip.consignee || ""),
+        linkedTrips: linked,
+        freightAmount: billed,
+        freight_amount: billed,
+        totalPaidAmount: totalPaid,
+        total_paid_amount: totalPaid,
+        balanceAmount: balance,
+        balance_amount: balance,
+        status: computedStatus,
         hasAdvancePayment,
         hasHalfPayment,
-        clientName: client?.name || t.client?.name || t.consignor || "Unknown Client" 
-      };
-    });
-  }, [trips, paymentsByTripId, paymentsByLoadId, clientMap]);
+        clientName: client?.name || inv.client_name || firstTrip.consignor || "Unknown Client",
+        consignor: client?.name || inv.client_name || "",
+      });
+    }
+
+    rows.sort((a, b) => String(b.loading_date || "").localeCompare(String(a.loading_date || "")));
+    return rows;
+  }, [invoices, trips, paymentsByTripId, paymentsByLoadId, paymentsByInvoiceId, clientMap]);
 
   // Reset pagination whenever filters or search query change
   React.useEffect(() => {
@@ -270,7 +331,8 @@ export function PaymentsView({
     setIsSaving(true);
     try {
       await onSavePayment({
-        trip_id: selectedTrip.id,
+        invoice_id: selectedTrip.invoice_id || selectedTrip.id,
+        trip_id: selectedTrip.trip_id || null,
         load_id: selectedTrip.load_id,
         lr_number: selectedTrip.lr_number || null,
         client_id: selectedTrip.client_id || null,
