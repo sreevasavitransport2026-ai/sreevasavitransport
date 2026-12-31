@@ -429,6 +429,7 @@ export function GenerateInvoice({
                       <th className="py-2.5 px-3">Date</th>
                       <th className="py-2.5 px-3">Vehicle</th>
                       <th className="py-2.5 px-3">Destination</th>
+                      <th className="py-2.5 px-3">Description</th>
                       <th className="py-2.5 px-3 text-right">Freight Amount</th>
                     </tr>
                   </thead>
@@ -455,6 +456,7 @@ export function GenerateInvoice({
                           <td className="py-2.5 px-3 text-slate-500">{trip.loading_date}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-700">{trip.vehicle?.vehicle_number}</td>
                           <td className="py-2.5 px-3 uppercase text-slate-800 font-medium truncate max-w-[140px]">{trip.to_location}</td>
+                          <td className="py-2.5 px-3 text-slate-700 truncate max-w-[180px]" title={trip.remarks || trip.description || ''}>{trip.remarks || trip.description || '—'}</td>
                           <td className="py-2.5 px-3 text-right font-bold text-slate-900">
                             ₹{Number(trip.freight_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>

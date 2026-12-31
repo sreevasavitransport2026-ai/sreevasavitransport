@@ -54,7 +54,7 @@ export function Navbar({
   const isUserAdmin = currentUser?.role === 'admin';
   const allowedModuleIds =
     Array.isArray(currentUser?.assigned_modules) && currentUser.assigned_modules.length > 0
-      ? Array.from(new Set([...currentUser.assigned_modules, 'driver-tracking', 'local-trips']))
+      ? Array.from(new Set(['dashboard', ...currentUser.assigned_modules, 'driver-tracking', 'local-trips', 'bills']))
       : isUserAdmin
         ? [
             'new-trip',

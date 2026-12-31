@@ -32,7 +32,7 @@ import { enterpriseStore } from '../services/enterpriseStore';
 import logoImg from '../assets/logo.png';
 import { exportToCSV } from '../utils/excelExport';
 
-export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [], currentUser, onUpdateTripStatus, onTripCompleted, onNavigateToPayments, onDeleteTrip, onSaveTrip }) {
+export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [], currentUser, onUpdateTripStatus, onTripCompleted, onNavigateToPayments, onDeleteTrip, onSaveTrip, onEditTrip }) {
   const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -51,7 +51,8 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
   const handleRequestEditTrip = (trip) => {
     const check = enterpriseStore.canUserEditRecord(currentUser, trip, 'trip');
     if (check.allowed) {
-      setEditingBookedTrip(trip);
+      if (onEditTrip) onEditTrip(trip);
+      else setEditingBookedTrip(trip);
     } else if (check.pendingRequest) {
       alert(`Edit permission request for LR #${trip.lr_number || trip.load_id} is already pending admin approval.`);
     } else {
@@ -181,6 +182,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
       'Vehicle': t.vehicle?.vehicle_number || t.vehicle_number || '',
       'From': t.from_location || '',
       'To': t.to_location || '',
+      'Description': t.remarks || t.description || '',
       'Rate Unit Type': t.unit_type || t.rate_type || 'MT',
       'Freight Billed (INR)': t.freight_amount || 0,
       'Lorry Hire (INR)': t.vehicle_freight || 0,
@@ -749,6 +751,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                   <th className="py-3.5 px-4">Client</th>
                   <th className="py-3.5 px-4">Vehicle #</th>
                   <th className="py-3.5 px-4">Route</th>
+                  <th className="py-3.5 px-4">Description</th>
                   <th className="py-3.5 px-4 text-right">Freight (Client)</th>
                   <th className="py-3.5 px-4 text-right">Vehicle Freight</th>
                   <th className="py-3.5 px-4 text-right">Profit</th>
@@ -774,6 +777,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                     <td className="py-3 px-4 font-medium text-slate-800">{trip.client?.name || '-'}</td>
                     <td className="py-3 px-4 font-mono font-semibold text-slate-700">{trip.vehicle?.vehicle_number || '-'}</td>
                     <td className="py-3 px-4 text-slate-600">{trip.from_location} → {trip.to_location}</td>
+                    <td className="py-3 px-4 text-slate-700 max-w-[200px] truncate" title={trip.remarks || trip.description || ''}>{trip.remarks || trip.description || '—'}</td>
                     <td className="py-3 px-4 text-right font-bold text-slate-900">₹{Number(trip.freight_amount).toLocaleString('en-IN')}</td>
                     <td className="py-3 px-4 text-right text-slate-600">₹{Number(trip.vehicle_freight).toLocaleString('en-IN')}</td>
                     <td className={`py-3 px-4 text-right font-bold ${trip.profit >= 0 ? 'text-brand-green' : 'text-rose-600'}`}>

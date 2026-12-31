@@ -2888,7 +2888,7 @@ export const db = {
 
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase.from('company_settings').select('*').limit(1).single();
+        const { data, error } = await supabase.from('company_settings').select('*').limit(1).maybeSingle();
         if (!error && data) return { ...active, ...data };
       } catch (e) {
         console.warn('Supabase getCompanySettings failed, using active entity:', e);

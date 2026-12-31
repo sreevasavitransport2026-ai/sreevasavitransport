@@ -56,11 +56,13 @@ export function NewTripEntry({
   onQuickAddClient,
   companySettings,
   initialMode = 'lr',
+  initialTrip = null,
 }) {
-  const [entryMode, setEntryMode] = useState(initialMode); // 'lr' | 'local'
+  const isEditMode = Boolean(initialTrip?.id);
+  const [entryMode, setEntryMode] = useState(initialTrip?.trip_category === 'local' ? 'local' : initialMode); // 'lr' | 'local'
   const [savedTripRecord, setSavedTripRecord] = useState(null);
   const [duplicateLrModal, setDuplicateLrModal] = useState(null);
-  const [vehicleTypeDraft, setVehicleTypeDraft] = useState('');
+  const [vehicleTypeDraft, setVehicleTypeDraft] = useState(initialTrip?.vehicle_type || initialTrip?.vehicle?.vehicle_type || '');
   const [vehicleTypeSavedMsg, setVehicleTypeSavedMsg] = useState('');
   const [savedLocations, setSavedLocations] = useState(() => {
     try {
@@ -117,39 +119,77 @@ export function NewTripEntry({
   const [showPostSaveModal, setShowPostSaveModal] = useState(false);
   const [showLRPrintModal, setShowLRPrintModal] = useState(false);
 
-  const [formData, setFormData] = useState({
-    load_id: '',
-    lorry_challan_number: '',
-    loading_date: new Date().toISOString().split('T')[0],
-    client_id: '',
-    vehicle_id: '',
-    vehicle_type: '',
-    from_location: '',
-    to_location: '',
-    consignor: '',
-    consignee: '',
-    invoice_no_ref: '',
-    invoice_number: '',
-    invoice_date_ref: '',
-    invoice_value: '',
-    eway_bill_number: '',
-    credit_bill_days: '',
-    packages: '',
-    description: '',
-    unit_type: 'fixed', // 'fixed' default per user requirement
-    custom_unit: '',
-    actual_weight: '',
-    charged_weight: '',
-    rate: '',
-    vehicle_rate: '',
-    has_loading_unloading: 'no', // 'no' | 'yes'
-    loading_unloading_amount: '',
-    loading_unloading_company_amount: '',
-    loading_unloading_lorry_amount: '',
-    other_charges: [], // array of { id, name, type: 'add' | 'subtract', amount: '' } — adjusts Profit directly
-    freight_amount: '',
-    vehicle_freight: '',
-    base_vehicle_freight: '',
+  const [formData, setFormData] = useState(() => {
+    if (initialTrip) {
+      return {
+        load_id: initialTrip.lr_number || initialTrip.load_id || '',
+        lorry_challan_number: initialTrip.lorry_challan_number || '',
+        loading_date: initialTrip.loading_date || new Date().toISOString().split('T')[0],
+        client_id: initialTrip.client_id || '',
+        vehicle_id: initialTrip.vehicle_id || '',
+        vehicle_type: initialTrip.vehicle_type || initialTrip.vehicle?.vehicle_type || '',
+        from_location: initialTrip.from_location || '',
+        to_location: initialTrip.to_location || '',
+        consignor: initialTrip.consignor || '',
+        consignee: initialTrip.consignee || '',
+        invoice_no_ref: initialTrip.invoice_no_ref || initialTrip.invoice_number || '',
+        invoice_number: initialTrip.invoice_number || initialTrip.invoice_no_ref || '',
+        invoice_date_ref: initialTrip.invoice_date_ref || '',
+        invoice_value: initialTrip.invoice_value ?? '',
+        eway_bill_number: initialTrip.eway_bill_number || '',
+        credit_bill_days: initialTrip.credit_bill_days ? String(initialTrip.credit_bill_days) : '',
+        packages: initialTrip.packages || '',
+        description: initialTrip.remarks || initialTrip.description || '',
+        unit_type: initialTrip.unit_type || 'fixed',
+        custom_unit: initialTrip.custom_unit || '',
+        actual_weight: initialTrip.actual_weight ?? '',
+        charged_weight: initialTrip.charged_weight ?? '',
+        rate: initialTrip.rate ?? '',
+        vehicle_rate: initialTrip.vehicle_rate ?? '',
+        has_loading_unloading: initialTrip.has_loading_unloading || 'no',
+        loading_unloading_amount: initialTrip.loading_unloading_amount ?? '',
+        loading_unloading_company_amount: initialTrip.loading_unloading_company_amount ?? '',
+        loading_unloading_lorry_amount: initialTrip.loading_unloading_lorry_amount ?? '',
+        other_charges: Array.isArray(initialTrip.other_charges) ? initialTrip.other_charges : [],
+        freight_amount: initialTrip.freight_amount ?? '',
+        vehicle_freight: initialTrip.vehicle_freight ?? '',
+        base_vehicle_freight: initialTrip.base_vehicle_freight ?? '',
+      };
+    }
+    return {
+      load_id: '',
+      lorry_challan_number: '',
+      loading_date: new Date().toISOString().split('T')[0],
+      client_id: '',
+      vehicle_id: '',
+      vehicle_type: '',
+      from_location: '',
+      to_location: '',
+      consignor: '',
+      consignee: '',
+      invoice_no_ref: '',
+      invoice_number: '',
+      invoice_date_ref: '',
+      invoice_value: '',
+      eway_bill_number: '',
+      credit_bill_days: '',
+      packages: '',
+      description: '',
+      unit_type: 'fixed', // 'fixed' default per user requirement
+      custom_unit: '',
+      actual_weight: '',
+      charged_weight: '',
+      rate: '',
+      vehicle_rate: '',
+      has_loading_unloading: 'no', // 'no' | 'yes'
+      loading_unloading_amount: '',
+      loading_unloading_company_amount: '',
+      loading_unloading_lorry_amount: '',
+      other_charges: [], // array of { id, name, type: 'add' | 'subtract', amount: '' } — adjusts Profit directly
+      freight_amount: '',
+      vehicle_freight: '',
+      base_vehicle_freight: '',
+    };
   });
 
   const [showVehicleModal, setShowVehicleModal] = useState(false);
@@ -471,8 +511,10 @@ export function NewTripEntry({
     if (enteredLr && entryMode === 'lr') {
       const normalized = enteredLr.toLowerCase();
       const dup = trips.find(t =>
-        String(t.lr_number || '').trim().toLowerCase() === normalized ||
-        String(t.load_id || '').trim().toLowerCase() === normalized
+        (!isEditMode || t.id !== initialTrip.id) && (
+          String(t.lr_number || '').trim().toLowerCase() === normalized ||
+          String(t.load_id || '').trim().toLowerCase() === normalized
+        )
       );
       if (dup) {
         const msg = `LR Number "${enteredLr}" already exists for ${dup.client?.name || dup.consignor || 'another trip'} (${dup.loading_date || 'saved'}). Duplicate LR numbers are not allowed.`;
@@ -504,6 +546,7 @@ export function NewTripEntry({
 
       const tripPayload = {
         ...formData,
+        ...(isEditMode ? { id: initialTrip.id, invoiced: initialTrip.invoiced, invoice_id: initialTrip.invoice_id } : {}),
         load_id: cleanLoadId,
         lr_number: cleanLoadId,
         lorry_challan_number: formData.lorry_challan_number?.trim() || '',
@@ -517,7 +560,7 @@ export function NewTripEntry({
         freight_amount: freightAmt || 0,
         vehicle_freight: vehicleAmt || 0,
         profit: liveProfit || 0,
-        status: 'booked',
+        status: isEditMode ? (initialTrip.status || 'booked') : 'booked',
         unit_type: formData.unit_type || 'fixed',
         custom_unit: formData.custom_unit || '',
         invoice_no_ref: formData.invoice_number || formData.invoice_no_ref || '',
@@ -626,7 +669,9 @@ export function NewTripEntry({
               {entryMode === 'local' ? 'Local Operations' : 'LR Operations'}
             </span>
             <h2 className="text-base sm:text-lg font-black text-brand-navy font-display">
-              {entryMode === 'local' ? 'New Local Trip Entry' : 'New LR Entry'}
+              {isEditMode
+                ? (entryMode === 'local' ? 'Edit Local Trip' : `Edit LR #${initialTrip.lr_number || initialTrip.load_id}`)
+                : (entryMode === 'local' ? 'New Local Trip Entry' : 'New LR Entry')}
             </h2>
           </div>
         </div>

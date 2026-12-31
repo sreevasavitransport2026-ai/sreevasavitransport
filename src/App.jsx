@@ -183,6 +183,7 @@ function MainApp() {
   const [payments, setPayments] = useState([]);
   const [userLogs, setUserLogs] = useState([]);
   const [selectedPaymentTripId, setSelectedPaymentTripId] = useState(null);
+  const [editingTrip, setEditingTrip] = useState(null);
   const [companySettings, setCompanySettings] = useState(null);
   const [localTrips, setLocalTrips] = useState(() => localModulesDb.getLocalTrips());
   const [trackingLinks, setTrackingLinks] = useState(() => localModulesDb.getTrackingLinks());
@@ -374,12 +375,22 @@ function MainApp() {
 
   // Safe navigation with permission check
   const handleNavigate = (viewId) => {
+    if (viewId === 'dashboard') {
+      setCurrentView('dashboard');
+      return;
+    }
     if (viewId === 'users' && !isUserAdmin) {
       alert('Access restricted to Administrators.');
       return;
     }
-    const alwaysAllowNew = viewId === 'driver-tracking' || viewId === 'local-trips' || viewId === 'bills';
-    if (!isUserAdmin && !alwaysAllowNew && currentUser?.assigned_modules && !currentUser.assigned_modules.includes(viewId)) {
+    const alwaysAllow = viewId === 'dashboard' || viewId === 'driver-tracking' || viewId === 'local-trips' || viewId === 'bills';
+    if (
+      !isUserAdmin &&
+      !alwaysAllow &&
+      Array.isArray(currentUser?.assigned_modules) &&
+      currentUser.assigned_modules.length > 0 &&
+      !currentUser.assigned_modules.includes(viewId)
+    ) {
       alert('You do not have access permissions for this module. Please contact your administrator.');
       return;
     }
@@ -763,13 +774,29 @@ function MainApp() {
 
         {currentView === 'new-trip' && (
           <NewTripEntry
-            onBack={() => setCurrentView('dashboard')}
-            onNavigate={(v) => setCurrentView(v)}
-            onNavigateToStatusBoard={() => setCurrentView('status-board')}
+            key={editingTrip?.id || 'new-lr'}
+            onBack={() => {
+              const wasEditing = Boolean(editingTrip);
+              setEditingTrip(null);
+              setCurrentView(wasEditing ? 'status-board' : 'dashboard');
+            }}
+            onNavigate={(v) => {
+              setEditingTrip(null);
+              setCurrentView(v);
+            }}
+            onNavigateToStatusBoard={() => {
+              setEditingTrip(null);
+              setCurrentView('status-board');
+            }}
             clients={accessibleClients}
             vehicles={accessibleVehicles}
             trips={accessibleTrips}
-            onSaveTrip={handleSaveTrip}
+            initialTrip={editingTrip}
+            onSaveTrip={async (data) => {
+              const res = await handleSaveTrip(data);
+              if (editingTrip) setEditingTrip(null);
+              return res;
+            }}
             onQuickAddVehicle={handleSaveVehicle}
             onQuickAddClient={handleSaveClient}
             companySettings={effectiveSettings}
@@ -803,6 +830,10 @@ function MainApp() {
             onNavigateToPayments={handleNavigateToPayments}
             onDeleteTrip={handleDeleteTrip}
             onSaveTrip={handleSaveTrip}
+            onEditTrip={(trip) => {
+              setEditingTrip(trip);
+              setCurrentView('new-trip');
+            }}
           />
         )}
 
