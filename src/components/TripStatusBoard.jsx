@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   ArrowLeft, 
   Search, 
@@ -44,6 +44,9 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
   const [previewLRDocs, setPreviewLRDocs] = useState(null); // { urls: [], index: 0, lrNumber: '' }
   const [editingBookedTrip, setEditingBookedTrip] = useState(null);
   const [editRequestTarget, setEditRequestTarget] = useState(null);
+  const [tablePage, setTablePage] = useState(1);
+  const [kanbanLimits, setKanbanLimits] = useState({ booked: 20, in_transit: 20, completed: 20 });
+  const TABLE_PAGE_SIZE = 30;
 
   const handleRequestEditTrip = (trip) => {
     const check = enterpriseStore.canUserEditRecord(currentUser, trip, 'trip');
@@ -94,32 +97,80 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [clients, trips]);
 
-  // Filter trips
-  const filteredTrips = trips.filter(trip => {
-    const matchesSearch = 
-      (trip.load_id?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
-      (trip.vehicle?.vehicle_number?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
-      (trip.client?.name?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
-      (trip.client_name?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
-      (trip.to_location?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
-      (trip.lr_number?.toLowerCase() || '').includes(searchQuery.toLowerCase());
+  // Reset pagination whenever filters/search change
+  useEffect(() => {
+    setTablePage(1);
+    setKanbanLimits({ booked: 20, in_transit: 20, completed: 20 });
+  }, [searchQuery, statusFilter, selectedClientFilter, operatingCompanyFilter, startDateFilter, endDateFilter]);
 
-    const matchesStatus = statusFilter === 'all' || trip.status === statusFilter;
+  // Precompute status counts in a single pass
+  const statusCounts = useMemo(() => {
+    let booked = 0;
+    let in_transit = 0;
+    let completed = 0;
+    for (let i = 0; i < trips.length; i++) {
+      const s = trips[i].status;
+      if (s === 'booked') booked++;
+      else if (s === 'in_transit') in_transit++;
+      else if (s === 'completed') completed++;
+    }
+    return { booked, in_transit, completed };
+  }, [trips]);
 
-    const matchesClient = selectedClientFilter === 'all' ||
-      trip.client_id === selectedClientFilter ||
-      trip.client?.id === selectedClientFilter ||
-      trip.client?.name === selectedClientFilter ||
-      trip.client_name === selectedClientFilter;
+  // Memoized trip filtering (single normalized query)
+  const { filteredTrips, bookedTrips, inTransitTrips, completedTrips } = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = [];
+    const booked = [];
+    const inTransit = [];
+    const completed = [];
 
-    const matchesOperatingCompany = operatingCompanyFilter === 'all' ||
-      (trip.company_gstin || '33GUPS2382N1ZF') === operatingCompanyFilter;
+    for (let i = 0; i < trips.length; i++) {
+      const trip = trips[i];
+      if (statusFilter !== 'all' && trip.status !== statusFilter) continue;
 
-    const matchesStartDate = !startDateFilter || !trip.loading_date || trip.loading_date >= startDateFilter;
-    const matchesEndDate = !endDateFilter || !trip.loading_date || trip.loading_date <= endDateFilter;
+      if (selectedClientFilter !== 'all' &&
+        trip.client_id !== selectedClientFilter &&
+        trip.client?.id !== selectedClientFilter &&
+        trip.client?.name !== selectedClientFilter &&
+        trip.client_name !== selectedClientFilter) continue;
 
-    return matchesSearch && matchesStatus && matchesClient && matchesOperatingCompany && matchesStartDate && matchesEndDate;
-  });
+      if (operatingCompanyFilter !== 'all' &&
+        (trip.company_gstin || '33GUPS2382N1ZF') !== operatingCompanyFilter) continue;
+
+      if (startDateFilter && trip.loading_date && trip.loading_date < startDateFilter) continue;
+      if (endDateFilter && trip.loading_date && trip.loading_date > endDateFilter) continue;
+
+      if (q) {
+        const hit =
+          (trip.load_id?.toLowerCase() || '').includes(q) ||
+          (trip.vehicle?.vehicle_number?.toLowerCase() || '').includes(q) ||
+          (trip.client?.name?.toLowerCase() || '').includes(q) ||
+          (trip.client_name?.toLowerCase() || '').includes(q) ||
+          (trip.to_location?.toLowerCase() || '').includes(q) ||
+          (trip.lr_number?.toLowerCase() || '').includes(q);
+        if (!hit) continue;
+      }
+
+      list.push(trip);
+      if (trip.status === 'booked') booked.push(trip);
+      else if (trip.status === 'in_transit') inTransit.push(trip);
+      else if (trip.status === 'completed') completed.push(trip);
+    }
+
+    return { filteredTrips: list, bookedTrips: booked, inTransitTrips: inTransit, completedTrips: completed };
+  }, [trips, searchQuery, statusFilter, selectedClientFilter, operatingCompanyFilter, startDateFilter, endDateFilter]);
+
+  const totalTablePages = Math.max(1, Math.ceil(filteredTrips.length / TABLE_PAGE_SIZE));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const paginatedTableTrips = useMemo(
+    () => filteredTrips.slice((safeTablePage - 1) * TABLE_PAGE_SIZE, safeTablePage * TABLE_PAGE_SIZE),
+    [filteredTrips, safeTablePage]
+  );
+
+  const visibleBookedTrips = useMemo(() => bookedTrips.slice(0, kanbanLimits.booked), [bookedTrips, kanbanLimits.booked]);
+  const visibleInTransitTrips = useMemo(() => inTransitTrips.slice(0, kanbanLimits.in_transit), [inTransitTrips, kanbanLimits.in_transit]);
+  const visibleCompletedTrips = useMemo(() => completedTrips.slice(0, kanbanLimits.completed), [completedTrips, kanbanLimits.completed]);
 
   const handleExportCSV = () => {
     const rows = filteredTrips.map(t => ({
@@ -137,10 +188,6 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
     }));
     exportToCSV('Trip_Status_Board.csv', rows);
   };
-
-  const bookedTrips = filteredTrips.filter(t => t.status === 'booked');
-  const inTransitTrips = filteredTrips.filter(t => t.status === 'in_transit');
-  const completedTrips = filteredTrips.filter(t => t.status === 'completed');
 
   const handleAdvanceStatus = (trip) => {
     if (trip.status === 'booked') {
@@ -300,19 +347,19 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                 onClick={() => setStatusFilter('booked')}
                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${statusFilter === 'booked' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-600 hover:text-amber-700'}`}
               >
-                Booked ({trips.filter(t => t.status === 'booked').length})
+                Booked ({statusCounts.booked})
               </button>
               <button
                 onClick={() => setStatusFilter('in_transit')}
                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${statusFilter === 'in_transit' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-blue-700'}`}
               >
-                Transit ({trips.filter(t => t.status === 'in_transit').length})
+                Transit ({statusCounts.in_transit})
               </button>
               <button
                 onClick={() => setStatusFilter('completed')}
                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${statusFilter === 'completed' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-emerald-700'}`}
               >
-                Completed ({trips.filter(t => t.status === 'completed').length})
+                Completed ({statusCounts.completed})
               </button>
             </div>
 
@@ -352,7 +399,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
             </div>
 
             <div className="space-y-3 min-h-[350px]">
-              {bookedTrips.map(trip => (
+              {visibleBookedTrips.map(trip => (
                 <div key={trip.id} className="bg-white rounded-2xl p-4 shadow-soft border border-slate-200/80 space-y-3 hover:shadow-md transition">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-brand-navy">#{trip.load_id}</span>
@@ -413,6 +460,16 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                 </div>
               ))}
 
+              {bookedTrips.length > kanbanLimits.booked && (
+                <button
+                  type="button"
+                  onClick={() => setKanbanLimits(prev => ({ ...prev, booked: prev.booked + 20 }))}
+                  className="w-full py-2.5 rounded-xl bg-amber-100/80 hover:bg-amber-200/80 text-amber-900 text-xs font-bold border border-amber-200 transition cursor-pointer"
+                >
+                  Show More ({bookedTrips.length - kanbanLimits.booked} remaining)
+                </button>
+              )}
+
               {bookedTrips.length === 0 && (
                 <div className="text-center py-12 text-slate-400 text-xs">No loads currently booked</div>
               )}
@@ -432,7 +489,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
             </div>
 
             <div className="space-y-3 min-h-[350px]">
-              {inTransitTrips.map(trip => (
+              {visibleInTransitTrips.map(trip => (
                 <div key={trip.id} className="bg-white rounded-2xl p-4 shadow-soft border border-slate-200/80 space-y-3 hover:shadow-md transition">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-brand-navy">#{trip.load_id}</span>
@@ -494,6 +551,16 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                 </div>
               ))}
 
+              {inTransitTrips.length > kanbanLimits.in_transit && (
+                <button
+                  type="button"
+                  onClick={() => setKanbanLimits(prev => ({ ...prev, in_transit: prev.in_transit + 20 }))}
+                  className="w-full py-2.5 rounded-xl bg-blue-100/80 hover:bg-blue-200/80 text-blue-900 text-xs font-bold border border-blue-200 transition cursor-pointer"
+                >
+                  Show More ({inTransitTrips.length - kanbanLimits.in_transit} remaining)
+                </button>
+              )}
+
               {inTransitTrips.length === 0 && (
                 <div className="text-center py-12 text-slate-400 text-xs">No loads currently in transit</div>
               )}
@@ -513,7 +580,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
             </div>
 
             <div className="space-y-3 min-h-[350px]">
-              {completedTrips.map(trip => (
+              {visibleCompletedTrips.map(trip => (
                 <div key={trip.id} className="bg-white rounded-2xl p-4 shadow-soft border border-slate-200/80 space-y-3 hover:shadow-md transition">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-1.5">
@@ -654,6 +721,16 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                 </div>
               ))}
 
+              {completedTrips.length > kanbanLimits.completed && (
+                <button
+                  type="button"
+                  onClick={() => setKanbanLimits(prev => ({ ...prev, completed: prev.completed + 20 }))}
+                  className="w-full py-2.5 rounded-xl bg-emerald-100/80 hover:bg-emerald-200/80 text-emerald-900 text-xs font-bold border border-emerald-200 transition cursor-pointer"
+                >
+                  Show More ({completedTrips.length - kanbanLimits.completed} remaining)
+                </button>
+              )}
+
               {completedTrips.length === 0 && (
                 <div className="text-center py-12 text-slate-400 text-xs">No completed loads matching filter</div>
               )}
@@ -681,7 +758,7 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredTrips.map(trip => (
+                {paginatedTableTrips.map(trip => (
                   <tr key={trip.id} className="hover:bg-slate-50/80 transition">
                     <td className="py-3 px-4 font-bold text-brand-navy">
                       <div className="flex items-center space-x-1.5">
@@ -788,6 +865,34 @@ export function TripStatusBoard({ onBack, trips = [], clients = [], vehicles = [
               </tbody>
             </table>
           </div>
+          {totalTablePages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-t border-slate-200 text-xs">
+              <span className="text-slate-600 font-semibold">
+                Showing {((safeTablePage - 1) * TABLE_PAGE_SIZE) + 1}–{Math.min(safeTablePage * TABLE_PAGE_SIZE, filteredTrips.length)} of {filteredTrips.length} trips
+              </span>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  disabled={safeTablePage <= 1}
+                  onClick={() => setTablePage(p => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <span className="font-bold text-brand-navy">
+                  Page {safeTablePage} / {totalTablePages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeTablePage >= totalTablePages}
+                  onClick={() => setTablePage(p => Math.min(totalTablePages, p + 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

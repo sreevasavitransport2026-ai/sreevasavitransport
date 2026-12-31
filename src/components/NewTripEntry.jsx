@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   ArrowLeft, 
   Save, 
@@ -38,6 +38,25 @@ export function NewTripEntry({
   companySettings 
 }) {
   const [savedTripRecord, setSavedTripRecord] = useState(null);
+
+  // Memoize dropdown <option> lists so typing never rebuilds 900+ DOM nodes per keystroke
+  const clientOptions = useMemo(
+    () => clients.map(c => (
+      <option key={c.id} value={c.id}>
+        {c.name} ({c.gstin || c.state})
+      </option>
+    )),
+    [clients]
+  );
+
+  const vehicleOptions = useMemo(
+    () => vehicles.map(v => (
+      <option key={v.id} value={v.id}>
+        {v.vehicle_number}
+      </option>
+    )),
+    [vehicles]
+  );
   const [showPostSaveModal, setShowPostSaveModal] = useState(false);
   const [showLRPrintModal, setShowLRPrintModal] = useState(false);
 
@@ -582,11 +601,7 @@ export function NewTripEntry({
                     <option value="__add_new__" className="font-bold text-emerald-700 bg-emerald-50">
                       ➕ + Add New Client...
                     </option>
-                    {clients.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.gstin || c.state})
-                      </option>
-                    ))}
+                    {clientOptions}
                   </select>
                   {clients.length === 0 && (
                     <p className="text-[11px] text-amber-600 font-medium mt-1 flex items-center space-x-1">
@@ -625,11 +640,7 @@ export function NewTripEntry({
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-navy focus:bg-white"
                   >
                     <option value="">-- Select Vehicle (Optional) --</option>
-                    {vehicles.map(v => (
-                      <option key={v.id} value={v.id}>
-                        {v.vehicle_number}
-                      </option>
-                    ))}
+                    {vehicleOptions}
                   </select>
                 </div>
               </div>

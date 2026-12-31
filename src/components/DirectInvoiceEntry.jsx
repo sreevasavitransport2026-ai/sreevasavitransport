@@ -112,6 +112,25 @@ export function DirectInvoiceEntry({
     return clients.find(c => c.id === selectedClientId) || null;
   }, [clients, selectedClientId]);
 
+  // Memoize dropdown <option> lists so typing in any trip row never rebuilds 900+ vehicle options per row
+  const clientOptions = useMemo(
+    () => clients.map(c => (
+      <option key={c.id} value={c.id}>
+        {c.name} {c.gstin ? `(${c.gstin})` : ''}
+      </option>
+    )),
+    [clients]
+  );
+
+  const vehicleOptions = useMemo(
+    () => vehicles.map(v => (
+      <option key={v.id} value={v.id}>
+        {v.vehicle_number}
+      </option>
+    )),
+    [vehicles]
+  );
+
   useEffect(() => {
     if (selectedClient) {
       setConsignor(selectedClient.name || '');
@@ -586,11 +605,7 @@ export function DirectInvoiceEntry({
                 <option value="__add_new__" className="font-bold text-emerald-700 bg-emerald-50">
                   ➕ + Add New Client...
                 </option>
-                {clients.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.gstin ? `(${c.gstin})` : ''}
-                  </option>
-                ))}
+                {clientOptions}
               </select>
               {selectedClient ? (
                 <div className="text-[11px] text-slate-500 flex items-center space-x-2 pt-0.5">
@@ -912,11 +927,7 @@ export function DirectInvoiceEntry({
                               className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-800 focus:border-brand-navy"
                             >
                               <option value="">-- Select Lorry (Optional) --</option>
-                              {vehicles.map(v => (
-                                <option key={v.id} value={v.id}>
-                                  {v.vehicle_number}
-                                </option>
-                              ))}
+                              {vehicleOptions}
                             </select>
                           </div>
                         );

@@ -40,14 +40,48 @@ export function PaymentsView({
   const [notes, setNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 30;
 
-  // Helper to retrieve all payments for a specific trip
+  // Pre-index payments and clients into O(1) Maps so slow PCs never freeze on 3,000+ trips
+  const { paymentsByTripId, paymentsByLoadId, clientMap } = useMemo(() => {
+    const byTripId = new Map();
+    const byLoadId = new Map();
+    const list = payments || [];
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.trip_id) {
+        if (!byTripId.has(p.trip_id)) byTripId.set(p.trip_id, []);
+        byTripId.get(p.trip_id).push(p);
+      }
+      if (p.load_id !== undefined && p.load_id !== null && p.load_id !== "") {
+        const key = String(p.load_id);
+        if (!byLoadId.has(key)) byLoadId.set(key, []);
+        byLoadId.get(key).push(p);
+      }
+    }
+    const cMap = new Map();
+    const cList = clients || [];
+    for (let i = 0; i < cList.length; i++) {
+      const c = cList[i];
+      if (c && c.id) cMap.set(c.id, c);
+    }
+    return { paymentsByTripId: byTripId, paymentsByLoadId: byLoadId, clientMap: cMap };
+  }, [payments, clients]);
+
+  const getIndexedTripPayments = (tripId, loadId) => {
+    const byId = tripId ? (paymentsByTripId.get(tripId) || []) : [];
+    const byLoad = loadId !== undefined && loadId !== null && loadId !== "" ? (paymentsByLoadId.get(String(loadId)) || []) : [];
+    if (byId.length === 0) return byLoad;
+    if (byLoad.length === 0) return byId;
+    const seen = new Set(byId.map(x => x.id));
+    return [...byId, ...byLoad.filter(x => !seen.has(x.id))];
+  };
+
+  // Helper to retrieve all payments for a specific trip (O(1) lookup)
   const getTripPayments = (trip) => {
     if (!trip) return [];
-    const matched = (payments || []).filter(p => 
-      (p.trip_id && trip.id && p.trip_id === trip.id) ||
-      (p.load_id && trip.load_id && String(p.load_id) === String(trip.load_id))
-    );
+    const matched = getIndexedTripPayments(trip.id, trip.load_id);
 
     if (matched.length > 0) return matched;
 
@@ -74,12 +108,17 @@ export function PaymentsView({
   const tripsWithPayments = useMemo(() => {
     return trips.map(t => {
       const freight = parseFloat(t.freight_amount) || 0;
-      const tripPaymentsList = (payments || []).filter(p => 
-        (p.trip_id && t.id && p.trip_id === t.id) ||
-        (p.load_id && t.load_id && String(p.load_id) === String(t.load_id))
-      );
+      const tripPaymentsList = getIndexedTripPayments(t.id, t.load_id);
 
-      const paymentsTotal = tripPaymentsList.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
+      let paymentsTotal = 0;
+      let hasAdvRec = false;
+      let hasHalfRec = false;
+      for (let i = 0; i < tripPaymentsList.length; i++) {
+        const p = tripPaymentsList[i];
+        paymentsTotal += parseFloat(p.amount) || 0;
+        if (p.payment_type === "advance") hasAdvRec = true;
+        else if (p.payment_type === "half_payment") hasHalfRec = true;
+      }
       const dbTotalPaid = parseFloat(t.total_paid_amount) || 0;
       const dbAdvancePaid = parseFloat(t.advance_paid) || 0;
 
@@ -91,12 +130,9 @@ export function PaymentsView({
       // Balance is strictly freight - totalPaid (if unpaid, balance is full freight)
       const balance = Math.max(0, freight - totalPaid);
 
-      const hasAdvancePayment = tripPaymentsList.some(p => p.payment_type === "advance") || dbAdvancePaid > 0 || (totalPaid > 0 && totalPaid < freight * 0.45);
-      const hasHalfPayment = tripPaymentsList.some(p => p.payment_type === "half_payment") || (totalPaid >= freight * 0.45 && totalPaid < freight);
+      const hasAdvancePayment = hasAdvRec || dbAdvancePaid > 0 || (totalPaid > 0 && totalPaid < freight * 0.45);
+      const hasHalfPayment = hasHalfRec || (totalPaid >= freight * 0.45 && totalPaid < freight);
 
-      // Status computation:
-      // A trip is only settled (full_payment) if totalPaid >= freight AND freight > 0
-      // If totalPaid is 0, it is ALWAYS Pending!
       let computedStatus = "pending";
       if (freight > 0 && totalPaid >= freight) {
         computedStatus = "full_payment";
@@ -108,7 +144,7 @@ export function PaymentsView({
         computedStatus = "pending";
       }
 
-      const client = clients.find(c => c.id === t.client_id);
+      const client = clientMap.get(t.client_id);
       return { 
         ...t, 
         freightAmount: freight, 
@@ -117,10 +153,15 @@ export function PaymentsView({
         status: computedStatus, 
         hasAdvancePayment,
         hasHalfPayment,
-        clientName: client?.name || t.consignor || "Unknown Client" 
+        clientName: client?.name || t.client?.name || t.consignor || "Unknown Client" 
       };
     });
-  }, [trips, clients, payments]);
+  }, [trips, paymentsByTripId, paymentsByLoadId, clientMap]);
+
+  // Reset pagination whenever filters or search query change
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, clientFilter, companyFilter, startDateFilter, endDateFilter, searchQuery, viewMode]);
 
   const handleOpenPaymentModal = (trip, preferredType = null) => {
     if (!trip) return;
@@ -324,6 +365,13 @@ export function PaymentsView({
       fullCount: fullC
     };
   }, [tripsWithPayments, activeTab, clientFilter, companyFilter, startDateFilter, endDateFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTrips.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedTrips = useMemo(
+    () => filteredTrips.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredTrips, safePage]
+  );
 
   const getGeneratedInvoiceNum = (trip) => {
     if (trip.generated_invoice_number) return trip.generated_invoice_number;
@@ -615,7 +663,7 @@ export function PaymentsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredTrips.map(trip => {
+                {paginatedTrips.map(trip => {
                   const cfg = statusCfg[trip.status] || statusCfg.pending;
                   const isSettled = trip.status === "full_payment" || trip.balanceAmount <= 0;
                   const invNum = getGeneratedInvoiceNum(trip);
@@ -683,11 +731,40 @@ export function PaymentsView({
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-t border-slate-200 text-xs">
+              <span className="text-slate-600 font-semibold">
+                Showing {((safePage - 1) * PAGE_SIZE) + 1}–{Math.min(safePage * PAGE_SIZE, filteredTrips.length)} of {filteredTrips.length} records
+              </span>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <span className="font-bold text-brand-navy">
+                  Page {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* CARDS VIEW */
+        <div className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filteredTrips.map(trip => {
+          {paginatedTrips.map(trip => {
             const cfg = statusCfg[trip.status] || statusCfg.pending;
             const isSettled = trip.status === "full_payment" || trip.balanceAmount <= 0;
             const paidPct = trip.freightAmount > 0 ? Math.min(100, Math.round((trip.totalPaidAmount / trip.freightAmount) * 100)) : 0;
@@ -881,6 +958,35 @@ export function PaymentsView({
               </div>
             );
           })}
+        </div>
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white rounded-2xl border border-slate-200 shadow-soft text-xs">
+            <span className="text-slate-600 font-semibold">
+              Showing {((safePage - 1) * PAGE_SIZE) + 1}–{Math.min(safePage * PAGE_SIZE, filteredTrips.length)} of {filteredTrips.length} records
+            </span>
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              >
+                Previous
+              </button>
+              <span className="font-bold text-brand-navy">
+                Page {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
         </div>
       )}
 
